@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f6f78">
+  <title>App de Inglês</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="topo">
+    <div class="marca">
+      <span class="bolinha">Hi</span>
+      <div>
+        <strong id="tituloTela">Professor</strong>
+        <small id="subTitulo">Converse sobre qualquer assunto</small>
+      </div>
+    </div>
+    <button class="icone" id="btnRelatorio" title="Relatório da conversa" aria-label="Relatório da conversa">📋</button>
+  </header>
+
+  <main>
+    <!-- CHAT -->
+    <section id="tela-chat" class="tela ativa">
+      <div id="chat" class="chat" aria-live="polite"></div>
+      <div class="barra-chat">
+        <button class="mic" id="btnMicChat" aria-label="Gravar mensagem de voz">🎤</button>
+        <textarea id="entrada" rows="1" placeholder="Escreva em inglês (ou em português, se travar)"></textarea>
+        <button class="enviar" id="btnEnviar" aria-label="Enviar">➤</button>
+      </div>
+      <div class="gravando" id="avisoGravando" hidden>Gravando… toque no 🎤 de novo para enviar</div>
+    </section>
+
+    <!-- VOZ POR TURNOS -->
+    <section id="tela-voz" class="tela">
+      <div class="painel-voz">
+        <p class="explica">Conversa falada: fale normalmente; quando você fizer uma pausa, o professor responde em voz alta e volta a ouvir.</p>
+        <button class="grande" id="btnVoz">Começar conversa</button>
+        <div class="estado" id="estadoVoz">Pronto</div>
+        <div class="medidor"><div id="nivelMic"></div></div>
+      </div>
+      <div id="chatVoz" class="chat compacto"></div>
+    </section>
+
+    <!-- LIGAÇÃO AO VIVO -->
+    <section id="tela-ligacao" class="tela">
+      <div class="painel-voz">
+        <p class="explica">Ligação ao vivo com o professor (Gemini Live). Dá para interromper a qualquer momento. Com fone de ouvido funciona melhor.</p>
+        <button class="grande" id="btnLigar">📞 Ligar</button>
+        <div class="estado" id="estadoLigacao">Desligado</div>
+        <div class="medidor"><div id="nivelLig"></div></div>
+      </div>
+      <div id="chatLig" class="chat compacto"></div>
+    </section>
+
+    <!-- AJUSTES -->
+    <section id="tela-ajustes" class="tela">
+      <form id="formAjustes" class="ajustes" onsubmit="return false">
+        <h2>Aluna</h2>
+        <label>Nome<input name="aluno" placeholder="Como o professor vai te chamar"></label>
+        <label>Nível
+          <select name="nivel">
+            <option value="A1">Básico (A1)</option>
+            <option value="A2">Básico (A2)</option>
+            <option value="B1">Intermediário (B1)</option>
+            <option value="B2">Intermediário avançado (B2)</option>
+            <option value="C1">Avançado (C1)</option>
+            <option value="C2">Fluente (C2)</option>
+          </select>
+        </label>
+        <label>Objetivos<input name="objetivos"></label>
+        <label>Assuntos de que gosta<input name="interesses" placeholder="ex.: viagens, séries, culinária"></label>
+
+        <h2>Professor</h2>
+        <label>Nome do professor<input name="professor"></label>
+        <label>Sotaque
+          <select name="sotaque">
+            <option value="en-US">Americano</option>
+            <option value="en-GB">Britânico</option>
+          </select>
+        </label>
+        <label>Velocidade da voz
+          <select name="velocidade">
+            <option value="0.8">Devagar</option>
+            <option value="0.95">Normal</option>
+            <option value="1.1">Rápida</option>
+          </select>
+        </label>
+        <label class="linha"><input type="checkbox" name="lerRespostas"> Ler em voz alta as respostas do chat</label>
+
+        <h2>Chaves de IA</h2>
+        <p class="nota">Ficam só neste celular. Nunca vão para o GitHub.</p>
+        <label>Chave da Groq (gsk_…)<input name="groqKey" type="password" autocomplete="off"></label>
+        <label>Chave do Google AI Studio (AIza…)<input name="geminiKey" type="password" autocomplete="off"></label>
+        <button type="button" class="secundario" id="btnTestar">Testar as chaves</button>
+        <div class="nota" id="resultadoTeste"></div>
+
+        <details>
+          <summary>Avançado (modelos)</summary>
+          <label>Modelo do chat (Groq)<input name="modeloChat"></label>
+          <label>Modelo de transcrição (Groq)<input name="modeloVoz"></label>
+          <label>Modelo da ligação (Gemini Live)<input name="modeloLive"></label>
+          <label>Voz da ligação<input name="vozLive"></label>
+        </details>
+
+        <button type="button" class="perigo" id="btnLimpar">Apagar histórico do chat</button>
+        <p class="nota versao">Fase 0 · protótipo <span id="versao"></span></p>
+      </form>
+    </section>
+  </main>
+
+  <nav class="abas">
+    <button data-tela="chat" class="ativa"><span>💬</span>Chat</button>
+    <button data-tela="voz"><span>🗣️</span>Falar</button>
+    <button data-tela="ligacao"><span>📞</span>Ligação</button>
+    <button data-tela="ajustes"><span>⚙️</span>Ajustes</button>
+  </nav>
+
+  <div class="modal" id="modal" hidden>
+    <div class="caixa">
+      <h3 id="modalTitulo"></h3>
+      <div id="modalTexto"></div>
+      <button class="secundario" id="modalFechar">Fechar</button>
+    </div>
+  </div>
+
+  <script>var synapse = { exposeSynapse: function () {} };</script>
+  <script src="vendor/capacitor.js"></script>
+  <script src="vendor/preferences.js"></script>
+  <script src="vendor/tts.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

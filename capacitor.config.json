@@ -1,0 +1,6 @@
+{
+  "appId": "com.iagoanper.appingles",
+  "appName": "App de Inglês",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}

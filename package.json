@@ -1,0 +1,28 @@
+{
+  "name": "app-ingles",
+  "version": "0.1.0",
+  "description": "App de inglês com professor de IA (fase 0)",
+  "scripts": {
+    "sync": "cap sync android"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iago197/app-ingles.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/iago197/app-ingles/issues"
+  },
+  "homepage": "https://github.com/iago197/app-ingles#readme",
+  "dependencies": {
+    "@capacitor-community/text-to-speech": "^6.1.0",
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
+    "@capacitor/preferences": "^7.0.4"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.11"
+  }
+}
