@@ -90,17 +90,17 @@
 
         <h2>Chaves de IA</h2>
         <p class="nota">Ficam só neste celular. Nunca vão para o GitHub.</p>
-        <label>Chave da Groq (gsk_…)<input name="groqKey" type="password" autocomplete="off"></label>
-        <label>Chave do Google AI Studio (AIza…)<input name="geminiKey" type="password" autocomplete="off"></label>
+        <label>Chave da Groq (gsk_…)<input name="groqKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <label>Chave do Google AI Studio (AIza…)<input name="geminiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
         <button type="button" class="secundario" id="btnTestar">Testar as chaves</button>
         <div class="nota" id="resultadoTeste"></div>
 
         <details>
           <summary>Avançado (modelos)</summary>
-          <label>Modelo do chat (Groq)<input name="modeloChat"></label>
-          <label>Modelo de transcrição (Groq)<input name="modeloVoz"></label>
-          <label>Modelo da ligação (Gemini Live)<input name="modeloLive"></label>
-          <label>Voz da ligação<input name="vozLive"></label>
+          <label>Modelo do chat (Groq)<input name="modeloChat" autocapitalize="off" spellcheck="false"></label>
+          <label>Modelo de transcrição (Groq)<input name="modeloVoz" autocapitalize="off" spellcheck="false"></label>
+          <label>Modelo da ligação (Gemini Live)<input name="modeloLive" autocapitalize="off" spellcheck="false"></label>
+          <label>Voz da ligação<input name="vozLive" autocapitalize="off" spellcheck="false"></label>
         </details>
 
         <button type="button" class="perigo" id="btnLimpar">Apagar histórico do chat</button>

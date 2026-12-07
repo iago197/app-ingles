@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var VERSAO = '0.1';
+  var VERSAO = '0.1.3';
   var $ = function (id) { return document.getElementById(id); };
 
   /* ---------------- armazenamento ---------------- */
@@ -64,23 +64,41 @@
   function erroAmigavel(status, txt) {
     if (status === 401 || status === 403) return 'Chave recusada. Confira a chave nos Ajustes.';
     if (status === 429) return 'O limite gratuito foi atingido por agora. Tente de novo em alguns minutos.';
-    if (status === 404) return 'Modelo não encontrado. Confira o nome do modelo em Ajustes > Avançado.';
-    return 'Erro ' + status + ': ' + String(txt || '').slice(0, 200);
+    var detalhe = String(txt || '');
+    try { var j = JSON.parse(detalhe); detalhe = (j.error && (j.error.message || j.error.code)) || detalhe; } catch (e) {}
+    detalhe = detalhe.slice(0, 220);
+    if (status === 404) return 'Modelo não encontrado ou sem acesso. Toque em "Testar as chaves" para o app escolher um modelo disponível.\n(' + detalhe + ')';
+    return 'Erro ' + status + ': ' + detalhe;
   }
   function precisaChave(qual) {
     if (qual === 'groq' && !cfg.groqKey) throw new Error('Cole a chave da Groq em Ajustes para conversar.');
     if (qual === 'gemini' && !cfg.geminiKey) throw new Error('Cole a chave do Google AI Studio em Ajustes para ligar.');
+  }
+  function corpoChat(mensagens, maxTokens) {
+    var corpo = { model: cfg.modeloChat, messages: mensagens, temperature: 0.7, max_tokens: maxTokens || 400 };
+    if (/gpt-oss|qwen/i.test(cfg.modeloChat)) { corpo.reasoning_effort = 'low'; corpo.max_tokens = (maxTokens || 400) + 600; }
+    return corpo;
   }
   function groqChat(mensagens, maxTokens) {
     precisaChave('groq');
     return fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': 'Bearer ' + cfg.groqKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: cfg.modeloChat, messages: mensagens, temperature: 0.7, max_tokens: maxTokens || 400 })
+      body: JSON.stringify(corpoChat(mensagens, maxTokens))
     }).then(function (r) {
       if (!r.ok) return r.text().then(function (t) { throw new Error(erroAmigavel(r.status, t)); });
       return r.json();
     }).then(function (j) { return (j.choices[0].message.content || '').trim(); });
+  }
+  function groqModelos() {
+    precisaChave('groq');
+    return fetch('https://api.groq.com/openai/v1/models', { headers: { 'Authorization': 'Bearer ' + cfg.groqKey } })
+      .then(function (r) {
+        if (!r.ok) return r.text().then(function (t) { throw new Error(erroAmigavel(r.status, t)); });
+        return r.json();
+      }).then(function (j) {
+        return (j.data || []).filter(function (m) { return m.active !== false; }).map(function (m) { return m.id; });
+      });
   }
   function groqTranscrever(blob) {
     precisaChave('groq');
@@ -563,7 +581,7 @@
   form.addEventListener('change', function () {
     Object.keys(PADRAO).forEach(function (k) {
       var el = form.elements[k]; if (!el) return;
-      cfg[k] = el.type === 'checkbox' ? el.checked : el.value.trim();
+      cfg[k] = el.type === 'checkbox' ? el.checked : (/Key$/.test(k) ? el.value.replace(/\s+/g, '') : el.value.trim());
       if (!cfg[k] && typeof PADRAO[k] === 'string' && PADRAO[k] && k !== 'aluno' && k !== 'interesses') cfg[k] = PADRAO[k];
     });
     guardar('cfg', cfg);
@@ -573,9 +591,25 @@
     var out = $('resultadoTeste');
     out.textContent = 'Testando…';
     var linhas = [];
-    var t1 = cfg.groqKey ? groqChat([{ role: 'user', content: 'Reply with just: OK' }], 5)
-      .then(function () { linhas.push('Groq: funcionando ✓'); })
-      .catch(function (e) { linhas.push('Groq: ' + e.message); }) : Promise.resolve(linhas.push('Groq: sem chave'));
+    var t1 = cfg.groqKey ? groqModelos().then(function (ids) {
+        var msgs = [];
+        var chat = ids.filter(function (id) { return !/whisper|guard|orpheus|tts|distil/i.test(id); });
+        var preferidos = ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant', 'openai/gpt-oss-20b'];
+        if (chat.indexOf(cfg.modeloChat) < 0) {
+          var novo = preferidos.filter(function (m) { return chat.indexOf(m) >= 0; })[0] || chat[0];
+          if (novo) { msgs.push('Modelo do chat trocado para: ' + novo); cfg.modeloChat = novo; }
+        }
+        var vozes = ids.filter(function (id) { return /whisper/i.test(id); });
+        if (vozes.length && vozes.indexOf(cfg.modeloVoz) < 0) {
+          cfg.modeloVoz = vozes.indexOf('whisper-large-v3') >= 0 ? 'whisper-large-v3' : vozes[0];
+          msgs.push('Modelo de transcrição trocado para: ' + cfg.modeloVoz);
+        }
+        if (!vozes.length) msgs.push('Atenção: nenhum modelo de transcrição (Whisper) liberado nesta conta.');
+        if (msgs.length) { guardar('cfg', cfg); preencherForm(); }
+        return groqChat([{ role: 'user', content: 'Reply with just: OK' }], 5).then(function () {
+          linhas.push('Groq: funcionando ✓ (' + cfg.modeloChat + ')' + (msgs.length ? '\n' + msgs.join('\n') : ''));
+        });
+      }).catch(function (e) { linhas.push('Groq: ' + e.message); }) : Promise.resolve(linhas.push('Groq: sem chave'));
     var t2 = cfg.geminiKey ? fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=' + encodeURIComponent(cfg.geminiKey))
       .then(function (r) {
         if (!r.ok) return r.text().then(function (t) { throw new Error(erroAmigavel(r.status, t)); });
