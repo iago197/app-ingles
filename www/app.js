@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var VERSAO = '0.2';
+  var VERSAO = '0.3';
   var $ = function (id) { return document.getElementById(id); };
 
   /* ---------------- armazenamento ---------------- */
@@ -30,7 +30,7 @@
     provedor: 'gemini', geminiKey: '', groqKey: '',
     modeloTexto: 'gemini-3.5-flash-lite', modeloLive: 'gemini-3.8-live', vozLive: 'Kore',
     modeloChat: 'openai/gpt-oss-120b', modeloVoz: 'whisper-large-v3-turbo',
-    interromper: false
+    interromper: false, vivaVoz: true
   };
   var cfg = Object.assign({}, PADRAO);
   var historico = [];          // [{role:'user'|'assistant', content, audio?}]
@@ -191,41 +191,13 @@
     return geminiGerar(sistema, [{ role: 'user', parts: [{ text: texto }] }], { maxTokens: 1200, temperatura: 0.4 });
   }
 
-  /* ---------------- áudio: gravação e conversão para WAV ---------------- */
+  /* ---------------- áudio ---------------- */
   function blobParaBase64(blob) {
     return new Promise(function (ok, falha) {
       var fr = new FileReader();
       fr.onload = function () { ok(String(fr.result).split(',')[1]); };
       fr.onerror = falha;
       fr.readAsDataURL(blob);
-    });
-  }
-  function paraWav(blob) {
-    // decodifica o que o gravador produziu (webm/opus) e regrava como WAV 16 kHz mono
-    return blob.arrayBuffer().then(function (ab) {
-      var AC = window.AudioContext || window.webkitAudioContext;
-      var ctx = new AC();
-      return new Promise(function (ok, falha) { ctx.decodeAudioData(ab, ok, falha); })
-        .then(function (buf) {
-          ctx.close();
-          var taxa = 16000;
-          var off = new OfflineAudioContext(1, Math.max(1, Math.ceil(buf.duration * taxa)), taxa);
-          var src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
-          return off.startRendering();
-        }).then(function (render) {
-          var dados = render.getChannelData(0);
-          var bytes = new ArrayBuffer(44 + dados.length * 2), v = new DataView(bytes);
-          var esc = function (o, s) { for (var i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-          esc(0, 'RIFF'); v.setUint32(4, 36 + dados.length * 2, true); esc(8, 'WAVE'); esc(12, 'fmt ');
-          v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-          v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-          esc(36, 'data'); v.setUint32(40, dados.length * 2, true);
-          for (var i = 0; i < dados.length; i++) {
-            var s = Math.max(-1, Math.min(1, dados[i]));
-            v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-          }
-          return { wav: new Blob([bytes], { type: 'audio/wav' }), segundos: render.duration };
-        });
     });
   }
   function pedirMicrofone() {
@@ -235,14 +207,6 @@
     return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
       .catch(function () { throw new Error('Permita o uso do microfone para falar com a professora.'); });
   }
-  function tipoGravacao() {
-    var tipos = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
-    for (var i = 0; i < tipos.length; i++) {
-      if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(tipos[i])) return tipos[i];
-    }
-    return '';
-  }
-
   /* ---------------- voz da professora no chat ---------------- */
   var TTS = window.capacitorTextToSpeech && window.capacitorTextToSpeech.TextToSpeech;
   function dividirCorrecao(texto) {
@@ -297,7 +261,7 @@
     var el = $('chat');
     el.innerHTML = '';
     if (!historico.length) {
-      bolha(el, 'sistema', 'Diga oi para ' + (cfg.professor || 'Emma') + ' e escolha qualquer assunto. Escreva, mande áudio pelo 🎤 ou toque em "Conversar falando".');
+      bolha(el, 'sistema', 'Diga oi para ' + (cfg.professor || 'Emma') + ' e escolha qualquer assunto. Escreva ou toque no 🎤 para mandar um áudio.');
     }
     historico.forEach(function (m) { bolha(el, m.role === 'user' ? 'aluno' : 'prof', m.content, m.audio ? 'audio' : ''); });
   }
@@ -327,12 +291,11 @@
     }).then(function () { ocupado = false; });
   }
   // usado pelo 🎤 e pelo modo mãos livres; devolve uma promessa que termina depois da fala da professora
-  function enviarAudio(blob, falarAgora) {
+  function enviarAudio(wav, falarAgora) {
     ocupado = true;
-    var aviso = bolha($('chat'), 'sistema', 'Ouvindo seu áudio…', 'digitando');
-    return paraWav(blob).then(function (r) {
-      if (r.segundos < 0.5) { aviso.remove(); return; }
-      return responderAudio(historico, r.wav).then(function (res) {
+    var aviso = bolha($('chat'), 'sistema', (cfg.professor || 'Emma') + ' está ouvindo seu áudio…', 'digitando');
+    return Promise.resolve().then(function () {
+      return responderAudio(historico, wav).then(function (res) {
         aviso.remove();
         if (!res.transcricao) { bolha($('chat'), 'erro', 'Não entendi o áudio. Tente de novo, um pouco mais perto do microfone.'); return; }
         historico.push({ role: 'user', content: res.transcricao, audio: true });
@@ -355,109 +318,155 @@
   function ajustarAltura() { var t = $('entrada'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 120) + 'px'; }
   $('entrada').addEventListener('input', ajustarAltura);
 
-  // 🎤 mensagem de voz: toca para gravar, toca de novo para enviar
-  var gravChat = null;
+  // 🎤 mensagem de voz: toca para gravar, toca de novo para enviar.
+  // Grava o som cru do microfone e monta o WAV aqui mesmo (mesmo caminho da ligação, sem depender de conversão).
+  var grav = null;
+  function fmtTempo(ms) { var s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
+  function montarWav(pedacos, taxaOrigem) {
+    var total = 0; pedacos.forEach(function (p) { total += p.length; });
+    var razao = taxaOrigem / 16000, n = Math.floor(total / razao);
+    var tudo = new Float32Array(total), pos = 0;
+    pedacos.forEach(function (p) { tudo.set(p, pos); pos += p.length; });
+    var bytes = new ArrayBuffer(44 + n * 2), v = new DataView(bytes);
+    var esc = function (o, t) { for (var i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+    esc(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); esc(8, 'WAVE'); esc(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    esc(36, 'data'); v.setUint32(40, n * 2, true);
+    for (var i = 0; i < n; i++) {
+      var x = Math.max(-1, Math.min(1, tudo[Math.floor(i * razao)]));
+      v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+    }
+    return { wav: new Blob([bytes], { type: 'audio/wav' }), segundos: n / 16000 };
+  }
+  function pararGravacao(enviar) {
+    if (!grav) return;
+    var g = grav; grav = null;
+    clearInterval(g.relogio);
+    try { g.proc.disconnect(); g.src.disconnect(); } catch (e) {}
+    g.stream.getTracks().forEach(function (t) { t.stop(); });
+    var taxa = g.ctx.sampleRate;
+    g.ctx.close();
+    $('btnMicChat').classList.remove('ativo'); $('avisoGravando').hidden = true;
+    if (!enviar) return;
+    var r = montarWav(g.pedacos, taxa);
+    if (r.segundos < 0.6) { bolha($('chat'), 'erro', 'Áudio muito curto. Toque no 🎤, fale e toque de novo para enviar.'); return; }
+    enviarAudio(r.wav, cfg.lerRespostas);
+  }
   $('btnMicChat').onclick = function () {
-    if (gravChat) { gravChat.stop(); return; }
-    if (ocupado || maos) return;
+    if (grav) { pararGravacao(true); return; }
+    if (ocupado) return;
+    try { precisaChave(cfg.provedor === 'groq' ? 'groq' : 'gemini'); } catch (e) { bolha($('chat'), 'erro', e.message); return; }
     pararFala();
     pedirMicrofone().then(function (stream) {
-      var tipo = tipoGravacao();
-      var rec = new MediaRecorder(stream, tipo ? { mimeType: tipo } : undefined);
-      var partes = [];
-      rec.ondataavailable = function (e) { if (e.data.size) partes.push(e.data); };
-      rec.onstop = function () {
-        stream.getTracks().forEach(function (t) { t.stop(); });
-        gravChat = null;
-        $('btnMicChat').classList.remove('ativo'); $('avisoGravando').hidden = true;
-        var blob = new Blob(partes, { type: rec.mimeType || 'audio/webm' });
-        if (blob.size < 1500) return;
-        enviarAudio(blob, cfg.lerRespostas);
+      var AC = window.AudioContext || window.webkitAudioContext;
+      var ctx = new AC();
+      if (ctx.state === 'suspended') ctx.resume();
+      var src = ctx.createMediaStreamSource(stream);
+      var proc = ctx.createScriptProcessor(4096, 1, 1);
+      var mudo = ctx.createGain(); mudo.gain.value = 0;
+      grav = { stream: stream, ctx: ctx, src: src, proc: proc, pedacos: [], inicio: Date.now() };
+      proc.onaudioprocess = function (e) {
+        if (!grav) return;
+        var d = e.inputBuffer.getChannelData(0);
+        grav.pedacos.push(new Float32Array(d));
       };
-      rec.start();
-      gravChat = rec;
-      $('btnMicChat').classList.add('ativo'); $('avisoGravando').hidden = false;
+      src.connect(proc); proc.connect(mudo); mudo.connect(ctx.destination);
+      $('btnMicChat').classList.add('ativo');
+      $('avisoGravando').hidden = false;
+      $('avisoGravando').textContent = 'Gravando 0:00… toque no 🎤 de novo para enviar';
+      grav.relogio = setInterval(function () {
+        if (!grav) return;
+        var t = Date.now() - grav.inicio;
+        $('avisoGravando').textContent = 'Gravando ' + fmtTempo(t) + '… toque no 🎤 de novo para enviar';
+        if (t > 90000) pararGravacao(true);
+      }, 250);
     }).catch(function (e) { bolha($('chat'), 'erro', e.message); });
   };
 
-  /* ---------------- modo mãos livres (no mesmo chat) ---------------- */
-  var maos = null;
-  function estadoMaos(t) { $('estadoVoz').textContent = t; }
-  function iniciarMaos() {
-    try { precisaChave(cfg.provedor === 'groq' ? 'groq' : 'gemini'); } catch (e) { bolha($('chat'), 'erro', e.message); return; }
-    if (ocupado) return;
-    pararFala();
-    pedirMicrofone().then(function (stream) {
-      var ctx = new (window.AudioContext || window.webkitAudioContext)();
-      var an = ctx.createAnalyser(); an.fftSize = 1024;
-      ctx.createMediaStreamSource(stream).connect(an);
-      maos = { stream: stream, ctx: ctx, analyser: an, estado: 'ouvindo', ruido: 0.01, falaDesde: 0, silencioDesde: 0, rec: null, partes: [] };
-      $('painelMaosLivres').hidden = false; $('btnMaosLivres').hidden = true;
-      $('entrada').disabled = true; $('btnMicChat').disabled = true;
-      estadoMaos('Ouvindo… pode falar');
-      var buf = new Float32Array(an.fftSize);
-      maos.timer = setInterval(function () { cicloMaos(buf); }, 50);
-    }).catch(function (e) { bolha($('chat'), 'erro', e.message); });
-  }
-  function cicloMaos(buf) {
-    if (!maos) return;
-    var agora = Date.now();
-    maos.analyser.getFloatTimeDomainData(buf);
-    var s = 0; for (var i = 0; i < buf.length; i++) s += buf[i] * buf[i];
-    var rms = Math.sqrt(s / buf.length);
-    $('nivelMic').style.width = Math.min(100, rms * 600) + '%';
-    var limiar = Math.max(0.02, maos.ruido * 3);
-    if (maos.estado === 'ouvindo') {
-      if (rms > limiar) {
-        if (!maos.falaDesde) maos.falaDesde = agora;
-        if (agora - maos.falaDesde > 150) gravarTurno();
-      } else { maos.falaDesde = 0; maos.ruido = maos.ruido * 0.95 + rms * 0.05; }
-    } else if (maos.estado === 'gravando') {
-      if (rms < limiar) {
-        if (!maos.silencioDesde) maos.silencioDesde = agora;
-        if (agora - maos.silencioDesde > 1100) maos.rec.stop();
-      } else maos.silencioDesde = 0;
-      if (agora - maos.inicio > 30000) maos.rec.stop();
-    }
-  }
-  function gravarTurno() {
-    var tipo = tipoGravacao();
-    var rec = new MediaRecorder(maos.stream, tipo ? { mimeType: tipo } : undefined);
-    maos.partes = []; maos.rec = rec; maos.estado = 'gravando'; maos.silencioDesde = 0; maos.inicio = Date.now();
-    estadoMaos('Ouvindo você…');
-    rec.ondataavailable = function (e) { if (e.data.size) maos.partes.push(e.data); };
-    rec.onstop = function () {
-      if (!maos) return;
-      var dur = Date.now() - maos.inicio;
-      var blob = new Blob(maos.partes, { type: rec.mimeType || 'audio/webm' });
-      maos.falaDesde = 0;
-      if (dur < 700 || blob.size < 1500) { maos.estado = 'ouvindo'; estadoMaos('Ouvindo… pode falar'); return; }
-      maos.estado = 'pensando'; estadoMaos((cfg.professor || 'Emma') + ' está pensando…');
-      enviarAudio(blob, true).then(function () {
-        if (!maos) return;
-        setTimeout(function () { if (maos) { maos.estado = 'ouvindo'; maos.falaDesde = 0; estadoMaos('Ouvindo… pode falar'); } }, 300);
-      });
-      // enquanto a professora pensa e fala, o estado não é "ouvindo": o microfone fica em pausa
-    };
-    rec.start(250);
-  }
-  function pararMaos() {
-    if (!maos) return;
-    clearInterval(maos.timer);
-    try { if (maos.rec && maos.rec.state !== 'inactive') maos.rec.stop(); } catch (e) {}
-    maos.stream.getTracks().forEach(function (t) { t.stop(); });
-    maos.ctx.close();
-    maos = null;
-    pararFala();
-    $('painelMaosLivres').hidden = true; $('btnMaosLivres').hidden = false;
-    $('entrada').disabled = false; $('btnMicChat').disabled = false;
-    $('nivelMic').style.width = '0';
-  }
-  $('btnMaosLivres').onclick = iniciarMaos;
-  $('btnPararMaosLivres').onclick = pararMaos;
-
   /* ---------------- ligação ao vivo (Gemini Live) ---------------- */
   var lig = null;
+  // plugin nativo do app: viva-voz, tela que apaga no ouvido e tela sempre acesa no viva-voz
+  var Chamada = null;
+  try { if (isNativo && window.capacitorExports && window.capacitorExports.registerPlugin) Chamada = window.capacitorExports.registerPlugin('Chamada'); } catch (e) {}
+  function nativo(metodo, args) {
+    if (!Chamada) return;
+    try { var r = Chamada[metodo](args || {}); if (r && r.catch) r.catch(function () {}); } catch (e) {}
+  }
+  function aplicarVivaVoz() {
+    var b = $('btnVivaVoz');
+    b.classList.toggle('ligado', !!cfg.vivaVoz);
+    b.setAttribute('aria-pressed', cfg.vivaVoz ? 'true' : 'false');
+    b.textContent = cfg.vivaVoz ? '🔊 Viva-voz ligado' : '🔈 Viva-voz desligado';
+    var emLigacao = !!lig;
+    $('orbeWrap').hidden = !(emLigacao && cfg.vivaVoz);
+    $('avisoOuvido').hidden = !(emLigacao && !cfg.vivaVoz);
+    $('explicaLig').hidden = emLigacao;
+    if (emLigacao && lig.pronto) nativo('alternar', { vivaVoz: !!cfg.vivaVoz });
+  }
+  $('btnVivaVoz').onclick = function () { cfg.vivaVoz = !cfg.vivaVoz; guardar('cfg', cfg); aplicarVivaVoz(); };
+
+  /* animação da professora no viva-voz */
+  function desenharOrbe() {
+    if (!lig) return;
+    lig.quadro = requestAnimationFrame(desenharOrbe);
+    if ($('orbeWrap').hidden) return;
+    var cv = $('orbe'), dpr = window.devicePixelRatio || 1, tam = 260, lado = 220, esc = dpr * lado / tam;
+    if (cv.width !== Math.round(lado * dpr)) { cv.width = Math.round(lado * dpr); cv.height = Math.round(lado * dpr); }
+    var g = cv.getContext('2d');
+    g.setTransform(esc, 0, 0, esc, 0, 0);
+    g.clearRect(0, 0, tam, tam);
+    var t = performance.now() / 1000, c = tam / 2;
+    var bins = null, voz = 0;
+    if (lig.analisador) {
+      bins = lig.bins || (lig.bins = new Uint8Array(lig.analisador.frequencyBinCount));
+      lig.analisador.getByteFrequencyData(bins);
+      var soma = 0; for (var i = 0; i < 48; i++) soma += bins[i];
+      voz = Math.min(1, soma / (48 * 160));
+    }
+    lig.vozSuave = (lig.vozSuave || 0) * 0.8 + voz * 0.2;
+    var aluna = Math.min(1, (lig.nivelMic || 0) * 8);
+    lig.alunaSuave = (lig.alunaSuave || 0) * 0.8 + aluna * 0.2;
+    var v = lig.vozSuave, a = lig.alunaSuave;
+    var cor = v >= a ? '34,211,238' : '167,139,250';
+    var forca = Math.max(v, a);
+    // núcleo
+    var r0 = 34 + forca * 26;
+    var grad = g.createRadialGradient(c, c, 0, c, c, r0 * 1.8);
+    grad.addColorStop(0, 'rgba(' + cor + ',0.95)');
+    grad.addColorStop(0.45, 'rgba(' + cor + ',0.35)');
+    grad.addColorStop(1, 'rgba(' + cor + ',0)');
+    g.fillStyle = grad; g.beginPath(); g.arc(c, c, r0 * 1.8, 0, Math.PI * 2); g.fill();
+    g.fillStyle = 'rgba(255,255,255,' + (0.55 + forca * 0.4) + ')';
+    g.beginPath(); g.arc(c, c, 10 + forca * 8, 0, Math.PI * 2); g.fill();
+    // anéis girando
+    g.lineCap = 'round';
+    g.strokeStyle = 'rgba(' + cor + ',0.8)'; g.lineWidth = 2;
+    g.setLineDash([14, 10]); g.beginPath(); g.arc(c, c, 70, t * 0.8, t * 0.8 + Math.PI * 2); g.stroke();
+    g.setLineDash([]);
+    g.lineWidth = 3; g.strokeStyle = 'rgba(' + cor + ',0.55)';
+    for (var k = 0; k < 3; k++) {
+      var ini = -t * 0.5 + k * (Math.PI * 2 / 3);
+      g.beginPath(); g.arc(c, c, 88, ini, ini + 1.2 + forca * 0.6); g.stroke();
+    }
+    // barras de frequência em volta
+    var n = 64;
+    for (var j = 0; j < n; j++) {
+      var val = bins ? bins[2 + Math.floor(j * 0.7)] / 255 : 0;
+      var amp = Math.max(val * v * 1.6, a * 0.5 * (0.5 + 0.5 * Math.sin(t * 8 + j)));
+      var ang = (j / n) * Math.PI * 2 + t * 0.15;
+      var r1 = 100, r2 = 100 + 4 + amp * 22;
+      g.strokeStyle = 'rgba(' + cor + ',' + (0.35 + amp * 0.65) + ')'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(c + Math.cos(ang) * r1, c + Math.sin(ang) * r1); g.lineTo(c + Math.cos(ang) * r2, c + Math.sin(ang) * r2); g.stroke();
+    }
+    // aro externo com marcas
+    g.strokeStyle = 'rgba(' + cor + ',0.35)'; g.lineWidth = 1;
+    g.beginPath(); g.arc(c, c, 124, 0, Math.PI * 2); g.stroke();
+    for (var m = 0; m < 12; m++) {
+      var am = m / 12 * Math.PI * 2 - t * 0.1;
+      g.beginPath(); g.moveTo(c + Math.cos(am) * 118, c + Math.sin(am) * 118); g.lineTo(c + Math.cos(am) * 124, c + Math.sin(am) * 124); g.stroke();
+    }
+  }
   function estadoLig(t) { $('estadoLigacao').textContent = t; }
   function b64DeBytes(bytes) {
     var s = '', passo = 0x8000;
@@ -507,6 +516,7 @@
       if (!atual.pronto && !atual.encerrando && atual.tentativa < 3) {
         limparLigacao(true);
         ligar(atual.tentativa + 1);
+        if (lig) { ctxSaida(); lig.quadro = requestAnimationFrame(desenharOrbe); aplicarVivaVoz(); }
         return;
       }
       var foiUsuario = atual.encerrando;
@@ -531,7 +541,13 @@
     if (m.setupComplete) {
       lig.pronto = true;
       estadoLig('No ar: pode falar');
-      iniciarMicLive().catch(function (e) { bolha($('chatLig'), 'erro', e.message); desligar(); });
+      iniciarMicLive().then(function () {
+        if (!lig) return;
+        // o microfone liga o modo de chamada do Android; só depois escolhemos alto-falante ou ouvido
+        nativo('iniciar', { vivaVoz: !!cfg.vivaVoz });
+        setTimeout(function () { if (lig) nativo('alternar', { vivaVoz: !!cfg.vivaVoz }); }, 700);
+        aplicarVivaVoz();
+      }).catch(function (e) { bolha($('chatLig'), 'erro', e.message); desligar(); });
       return;
     }
     if (m.goAway) bolha($('chatLig'), 'sistema', 'A ligação vai encerrar em instantes (limite da sessão).');
@@ -574,8 +590,9 @@
         var n = Math.floor(entrada.length / razao);
         var pcm = new Int16Array(n), soma = 0;
         // sem fone, o microfone fica mudo enquanto a professora fala (evita que ela ouça a si mesma)
+        // (só no viva-voz: no ouvido o som da professora não volta para o microfone)
         var professoraFalando = lig.ctxOut && lig.ctxOut.currentTime < lig.proximo + 0.25;
-        var mutar = professoraFalando && !cfg.interromper;
+        var mutar = professoraFalando && cfg.vivaVoz && !cfg.interromper;
         for (var i = 0; i < n; i++) {
           var v = mutar ? 0 : entrada[Math.floor(i * razao)];
           soma += v * v;
@@ -583,6 +600,7 @@
           pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
         }
         var rms = Math.sqrt(soma / Math.max(1, n));
+        lig.nivelMic = rms;
         $('nivelLig').style.width = Math.min(100, rms * 600) + '%';
         lig.ws.send(JSON.stringify({ realtimeInput: { audio: { data: b64DeBytes(new Uint8Array(pcm.buffer)), mimeType: 'audio/pcm;rate=16000' } } }));
         // fim de fala detectado também no celular: avisa o servidor para responder sem esperar
@@ -602,7 +620,12 @@
     });
   }
   function ctxSaida() {
-    if (!lig.ctxOut) lig.ctxOut = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    if (!lig.ctxOut) {
+      lig.ctxOut = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+      lig.analisador = lig.ctxOut.createAnalyser();
+      lig.analisador.fftSize = 256; lig.analisador.smoothingTimeConstant = 0.6;
+      lig.analisador.connect(lig.ctxOut.destination);
+    }
     if (lig.ctxOut.state === 'suspended') lig.ctxOut.resume();
     return lig.ctxOut;
   }
@@ -616,7 +639,7 @@
     var canal = buf.getChannelData(0);
     for (var i = 0; i < amostras.length; i++) canal[i] = amostras[i] / 32768;
     var fonte = ctx.createBufferSource();
-    fonte.buffer = buf; fonte.connect(ctx.destination);
+    fonte.buffer = buf; fonte.connect(lig.analisador || ctx.destination);
     var inicio = Math.max(ctx.currentTime, lig.proximo);
     fonte.start(inicio);
     lig.proximo = inicio + buf.duration;
@@ -631,12 +654,15 @@
   function limparLigacao(silencioso) {
     if (!lig) return;
     pararAudioLive();
+    if (lig.quadro) cancelAnimationFrame(lig.quadro);
+    nativo('encerrar');
     if (lig.proc) lig.proc.disconnect();
     if (lig.micStream) lig.micStream.getTracks().forEach(function (t) { t.stop(); });
     if (lig.ctxMic) lig.ctxMic.close();
     if (lig.ctxOut) lig.ctxOut.close();
     lig = null;
     $('nivelLig').style.width = '0';
+    aplicarVivaVoz();
     if (!silencioso) {
       $('btnLigar').textContent = '📞 Ligar'; $('btnLigar').classList.remove('parar');
       estadoLig('Desligado');
@@ -653,7 +679,7 @@
   $('btnLigar').onclick = function () {
     if (lig) { desligar(); return; }
     ligar(1);
-    if (lig) ctxSaida(); // o áudio de saída precisa nascer de um toque
+    if (lig) { ctxSaida(); lig.quadro = requestAnimationFrame(desenharOrbe); aplicarVivaVoz(); } // o áudio de saída precisa nascer de um toque
   };
   $('chkInterromper').onchange = function () { cfg.interromper = this.checked; guardar('cfg', cfg); };
 
@@ -683,7 +709,7 @@
   /* ---------------- abas ---------------- */
   var telaAtual = 'chat';
   var TITULOS = {
-    chat: ['Professora', 'Escreva, mande áudio ou converse falando'],
+    chat: ['Professora', 'Escreva ou mande áudio pelo 🎤'],
     ligacao: ['Ligação', 'Conversa ao vivo'],
     ajustes: ['Ajustes', 'Aluna, professora e configuração']
   };
@@ -691,7 +717,7 @@
     b.onclick = function () { mostrarTela(b.getAttribute('data-tela')); };
   });
   function mostrarTela(t) {
-    if (t !== 'chat' && maos) pararMaos();
+    if (t !== 'chat' && grav) pararGravacao(false);
     telaAtual = t;
     Array.prototype.forEach.call(document.querySelectorAll('.abas button'), function (b) { b.classList.toggle('ativa', b.getAttribute('data-tela') === t); });
     Array.prototype.forEach.call(document.querySelectorAll('.tela'), function (s) { s.classList.toggle('ativa', s.id === 'tela-' + t); });
@@ -707,6 +733,7 @@
       if (el.type === 'checkbox') el.checked = !!cfg[k]; else el.value = cfg[k];
     });
     $('chkInterromper').checked = !!cfg.interromper;
+    aplicarVivaVoz();
   }
   form.addEventListener('change', function () {
     Object.keys(PADRAO).forEach(function (k) {

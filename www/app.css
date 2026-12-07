@@ -144,12 +144,17 @@ main { flex: 1; overflow: hidden; position: relative; }
   border: 0; background: var(--cartao); color: var(--cor); font-weight: 600;
   padding: 10px; border-top: 1px solid var(--borda); font-size: 15px;
 }
-.maoslivres {
-  display: flex; align-items: center; gap: 10px; padding: 8px 12px;
-  background: var(--cor-clara); color: var(--cor); font-size: 14px; font-weight: 600;
-}
-.maoslivres .medidor { flex: 0 0 70px; margin: 0; }
-.maoslivres span { flex: 1; }
-.parar-mini { border: 0; background: var(--perigo); color: #fff; border-radius: 14px; padding: 6px 14px; font-weight: 600; }
 .linha-lig { display: flex; gap: 8px; align-items: center; justify-content: center; font-size: 13px; color: var(--suave); margin-top: 12px; }
 .msg.audio::before { content: "🎤 "; }
+
+/* v0.3: viva-voz e animação da ligação */
+.botoes-lig { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.vivavoz {
+  border: 1px solid var(--borda); background: var(--cartao); color: var(--suave);
+  border-radius: 22px; padding: 10px 18px; font-weight: 600; font-size: 15px; min-height: 44px;
+}
+.vivavoz.ligado { background: #0b1d2e; color: #67e8f9; border-color: #155e75; }
+.orbe-wrap { display: flex; justify-content: center; margin-top: 10px; }
+.orbe-wrap[hidden] { display: none; }
+#orbe { width: 220px; height: 220px; border-radius: 50%; background: radial-gradient(circle, #0f1a2e 0%, #060a14 75%); box-shadow: 0 0 40px rgba(34,211,238,.15); }
+.aviso-ouvido { margin: 14px auto 0; max-width: 320px; font-size: 14px; color: var(--suave); }

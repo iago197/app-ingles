@@ -13,7 +13,7 @@
       <span class="bolinha">Hi</span>
       <div>
         <strong id="tituloTela">Professora</strong>
-        <small id="subTitulo">Escreva, mande áudio ou converse falando</small>
+        <small id="subTitulo">Escreva ou mande áudio pelo 🎤</small>
       </div>
     </div>
     <button class="feedback" id="btnRelatorio">Feedback</button>
@@ -23,25 +23,24 @@
     <!-- CONVERSAR: texto, áudio e mãos livres no mesmo chat -->
     <section id="tela-chat" class="tela ativa">
       <div id="chat" class="chat" aria-live="polite"></div>
-      <div class="maoslivres" id="painelMaosLivres" hidden>
-        <div class="medidor"><div id="nivelMic"></div></div>
-        <span id="estadoVoz">Ouvindo… pode falar</span>
-        <button class="parar-mini" id="btnPararMaosLivres">Parar</button>
-      </div>
       <div class="gravando" id="avisoGravando" hidden>Gravando… toque no 🎤 de novo para enviar</div>
       <div class="barra-chat">
         <button class="mic" id="btnMicChat" aria-label="Gravar mensagem de voz">🎤</button>
         <textarea id="entrada" rows="1" placeholder="Escreva em inglês (ou em português, se travar)"></textarea>
         <button class="enviar" id="btnEnviar" aria-label="Enviar">➤</button>
       </div>
-      <button class="conversa-voz" id="btnMaosLivres">🗣️ Conversar falando, sem tocar na tela</button>
     </section>
 
     <!-- LIGAÇÃO AO VIVO -->
     <section id="tela-ligacao" class="tela">
       <div class="painel-voz">
-        <p class="explica">Ligação ao vivo com a professora. Fale normalmente; quando você parar, ela responde.</p>
-        <button class="grande" id="btnLigar">📞 Ligar</button>
+        <p class="explica" id="explicaLig">Ligação ao vivo com a professora. Fale normalmente; quando você parar, ela responde.</p>
+        <div class="botoes-lig">
+          <button class="grande" id="btnLigar">📞 Ligar</button>
+          <button class="vivavoz" id="btnVivaVoz" aria-pressed="true">🔊 Viva-voz ligado</button>
+        </div>
+        <div class="orbe-wrap" id="orbeWrap" hidden><canvas id="orbe" width="260" height="260" aria-label="Animação da professora falando" role="img"></canvas></div>
+        <p class="aviso-ouvido" id="avisoOuvido" hidden>Viva-voz desligado: encoste o celular no ouvido. A tela apaga sozinha e volta quando você afastar.</p>
         <div class="estado" id="estadoLigacao">Desligado</div>
         <div class="medidor"><div id="nivelLig"></div></div>
         <label class="linha-lig"><input type="checkbox" id="chkInterromper"> Estou de fone: quero poder interromper a professora</label>
