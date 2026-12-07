@@ -12,16 +12,84 @@
     <div class="marca">
       <span class="bolinha">Hi</span>
       <div>
-        <strong id="tituloTela">Professora</strong>
-        <small id="subTitulo">Escreva ou mande áudio pelo 🎤</small>
+        <strong id="tituloTela">Início</strong>
+        <small id="subTitulo">Seu inglês de hoje</small>
       </div>
     </div>
-    <button class="feedback" id="btnRelatorio">Feedback</button>
+    <button class="feedback" id="btnRelatorio">Encerrar</button>
   </header>
 
   <main>
-    <!-- CONVERSAR: texto, áudio e mãos livres no mesmo chat -->
-    <section id="tela-chat" class="tela ativa">
+    <!-- INÍCIO -->
+    <section id="tela-inicio" class="tela ativa">
+      <div class="inicio">
+        <div class="ola">
+          <h1 id="saudacao">Olá!</h1>
+          <p id="dataHoje"></p>
+        </div>
+
+        <div class="aviso" id="avisoChave" hidden>
+          <span>Falta colar a chave do Google para a professora responder.</span>
+          <button class="secundario mini" id="btnChaveAviso">Abrir ajustes</button>
+        </div>
+        <div class="aviso" id="avisoNivel" hidden>
+          <span id="avisoNivelTxt"></span>
+          <div class="aviso-botoes">
+            <button class="secundario mini" id="btnNivelNao">Agora não</button>
+            <button class="grande mini" id="btnNivelSim">Subir de nível</button>
+          </div>
+        </div>
+        <div class="aviso" id="avisoBackup" hidden>
+          <span>Faz mais de uma semana sem backup. Salve uma cópia no Drive ou no WhatsApp.</span>
+          <button class="secundario mini" id="btnBackupAviso">Fazer backup</button>
+        </div>
+
+        <div class="cartao-ini sequencia">
+          <div class="seq-num"><span class="fogo">🔥</span><strong id="seqDias">0</strong><span id="seqRotulo">dias seguidos</span></div>
+          <div class="seq-folgas"><span id="folgas"></span><small id="folgasTxt"></small></div>
+          <div class="checkin" id="checkin">
+            <span class="checkin-anel" id="checkinIcone">0/5</span>
+            <span id="checkinTxt">Faça a atividade de 5 minutos ou 5 falas com a Emma</span>
+          </div>
+        </div>
+
+        <button class="grande conversar" id="btnConversar">💬 Conversar com a professora</button>
+
+        <div class="cartao-ini atividade">
+          <div>
+            <h2>Atividade de 5 minutos</h2>
+            <p id="atvStatus">3 questões, 1 cartão e 1 curiosidade</p>
+          </div>
+          <button class="grande mini" id="btnAtividade">Começar</button>
+        </div>
+
+        <div class="cartao-ini atividade" id="cardRevisao" hidden>
+          <div>
+            <h2>Revisão</h2>
+            <p id="revisaoTxt"></p>
+          </div>
+          <button class="secundario mini" id="btnRevisar">Revisar</button>
+        </div>
+
+        <div class="cartao-ini">
+          <h2>Metas da semana</h2>
+          <div class="meta"><span>Conversas</span><small id="metaConvTxt">0 de 3</small></div>
+          <div class="trilho"><div id="metaConvBarra"></div></div>
+          <div class="meta"><span>Atividades de 5 minutos</span><small id="metaAtivTxt">0 de 5</small></div>
+          <div class="trilho"><div id="metaAtivBarra"></div></div>
+        </div>
+
+        <div class="cartao-ini">
+          <div class="meta"><h2 id="unidadeTitulo">Unidade 1</h2><small id="unidadeProg"></small></div>
+          <p class="nota">Cada missão é uma cena: a professora faz um papel e você pratica as expressões.</p>
+          <div class="lista-missoes" id="listaMissoes"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CONVERSAR -->
+    <section id="tela-chat" class="tela">
+      <div class="faixa-missao" id="faixaMissao" hidden><span></span><button id="btnSairMissao">Sair da missão</button></div>
       <div id="chat" class="chat" aria-live="polite"></div>
       <div class="gravando" id="avisoGravando" hidden>Gravando… toque no 🎤 de novo para enviar</div>
       <div class="barra-chat">
@@ -31,15 +99,16 @@
       </div>
     </section>
 
-    <!-- LIGAÇÃO AO VIVO -->
+    <!-- LIGAÇÃO -->
     <section id="tela-ligacao" class="tela">
+      <div class="faixa-missao" id="faixaMissaoLig" hidden><span></span><button id="btnSairMissaoLig">Sair da missão</button></div>
       <div class="painel-voz">
         <p class="explica" id="explicaLig">Ligação ao vivo com a professora. Fale normalmente; quando você parar, ela responde.</p>
         <div class="botoes-lig">
           <button class="grande" id="btnLigar">📞 Ligar</button>
           <button class="vivavoz" id="btnVivaVoz" aria-pressed="true">🔊 Viva-voz ligado</button>
         </div>
-        <div class="orbe-wrap" id="orbeWrap" hidden><canvas id="orbe" width="260" height="260" aria-label="Animação da professora falando" role="img"></canvas></div>
+        <div class="orbe-wrap" id="orbeWrap" hidden><canvas id="orbe" width="220" height="220" aria-label="Animação da professora falando" role="img"></canvas></div>
         <p class="aviso-ouvido" id="avisoOuvido" hidden>Viva-voz desligado: encoste o celular no ouvido. A tela apaga sozinha e volta quando você afastar.</p>
         <div class="estado" id="estadoLigacao">Desligado</div>
         <div class="medidor"><div id="nivelLig"></div></div>
@@ -67,6 +136,13 @@
         <label>Objetivos<input name="objetivos"></label>
         <label>Assuntos de que gosta<input name="interesses" placeholder="ex.: viagens, séries, culinária"></label>
 
+        <h2>Rotina</h2>
+        <label>Horário do lembrete diário<input name="lembreteHora" type="time"></label>
+        <div class="duas">
+          <label>Conversas por semana<input name="metaConversas" type="number" min="1" max="21" inputmode="numeric"></label>
+          <label>Atividades por semana<input name="metaAtividades" type="number" min="1" max="7" inputmode="numeric"></label>
+        </div>
+
         <h2>Professora</h2>
         <label>Nome da professora<input name="professor"></label>
         <label>Sotaque
@@ -84,50 +160,127 @@
         </label>
         <label class="linha"><input type="checkbox" name="lerRespostas"> Ler em voz alta as respostas do chat</label>
 
+        <h2>O que a professora sabe sobre você</h2>
+        <div id="memoria"></div>
+        <button type="button" class="perigo" id="btnApagarMemoria" hidden>Apagar tudo o que a professora sabe</button>
+
+        <h2>Backup</h2>
+        <p class="nota">Salve uma cópia de tudo (menos a chave) no Drive, no WhatsApp ou onde preferir.</p>
+        <div class="duas">
+          <button type="button" class="secundario" id="btnExportar">Fazer backup</button>
+          <button type="button" class="secundario" id="btnImportar">Restaurar</button>
+        </div>
+        <input type="file" id="arquivoBackup" accept="application/json,.json" hidden>
+
         <details id="tecnico">
-          <summary>Configuração técnica (chaves e modelos)</summary>
-          <p class="nota">As chaves ficam só neste celular. Nunca vão para o GitHub.</p>
+          <summary>Configuração técnica (chave e modelos)</summary>
+          <p class="nota">A chave fica só neste celular. Nunca vai para o GitHub.</p>
           <label>Chave do Google AI Studio (AIza…)<input name="geminiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <label>Quem responde no chat
-            <select name="provedor">
-              <option value="gemini">Google Gemini (recomendado)</option>
-              <option value="groq">Groq (reserva)</option>
-            </select>
-          </label>
-          <label>Chave da Groq (opcional, gsk_…)<input name="groqKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <button type="button" class="secundario" id="btnTestar">Testar as chaves</button>
+          <button type="button" class="secundario" id="btnTestar">Testar a chave</button>
           <div class="nota" id="resultadoTeste"></div>
-          <label>Modelo do chat (Gemini)<input name="modeloTexto" autocapitalize="off" spellcheck="false"></label>
-          <label>Modelo da ligação (Gemini Live)<input name="modeloLive" autocapitalize="off" spellcheck="false"></label>
+          <label>Modelo do chat<input name="modeloTexto" autocapitalize="off" spellcheck="false"></label>
+          <label>Modelo da ligação<input name="modeloLive" autocapitalize="off" spellcheck="false"></label>
           <label>Voz da ligação<input name="vozLive" autocapitalize="off" spellcheck="false"></label>
-          <label>Modelo do chat (Groq)<input name="modeloChat" autocapitalize="off" spellcheck="false"></label>
-          <label>Modelo de transcrição (Groq)<input name="modeloVoz" autocapitalize="off" spellcheck="false"></label>
         </details>
 
+        <button type="button" class="secundario" id="btnRefazerOb">Refazer as boas-vindas</button>
         <button type="button" class="perigo" id="btnLimpar">Apagar histórico do chat</button>
-        <p class="nota versao">Fase 0 · protótipo <span id="versao"></span></p>
+        <p class="nota versao">Fase 1 <span id="versao"></span></p>
       </form>
     </section>
   </main>
 
   <nav class="abas">
-    <button data-tela="chat" class="ativa"><span>💬</span>Conversar</button>
+    <button data-tela="inicio" class="ativa"><span>🏠</span>Início</button>
+    <button data-tela="chat"><span>💬</span>Conversar</button>
     <button data-tela="ligacao"><span>📞</span>Ligação</button>
     <button data-tela="ajustes"><span>⚙️</span>Ajustes</button>
   </nav>
+
+  <!-- missão -->
+  <div class="tela-cheia" id="telaMissao" hidden>
+    <div class="tc-topo"><button class="icone" id="btnFecharMissao" aria-label="Fechar">✕</button></div>
+    <div class="tc-corpo">
+      <h2 id="missaoTitulo"></h2>
+      <p id="missaoObjetivo"></p>
+      <p class="nota" id="missaoStatus"></p>
+      <h3>Expressões da cena</h3>
+      <ul class="expressoes" id="missaoExpressoes"></ul>
+    </div>
+    <div class="tc-rodape">
+      <button class="secundario" id="btnMissaoChat">💬 Praticar no chat</button>
+      <button class="grande" id="btnMissaoLig">📞 Praticar na ligação</button>
+    </div>
+  </div>
+
+  <!-- atividade e revisão -->
+  <div class="tela-cheia" id="telaAtividade" hidden>
+    <div class="tc-topo"><div class="atv-progresso" id="atvProgresso"></div><button class="icone" id="btnFecharAtividade" aria-label="Fechar">✕</button></div>
+    <div class="tc-corpo" id="atvConteudo"></div>
+  </div>
+
+  <!-- primeiro acesso -->
+  <div class="tela-cheia onboarding" id="onboarding" hidden>
+    <div class="tc-corpo">
+      <div class="ob-passo">
+        <div class="ob-emoji">👋</div>
+        <h2>Oi! Eu sou a Emma, sua professora de inglês.</h2>
+        <p>Como você quer que eu te chame?</p>
+        <label class="ob-campo">Seu nome<input id="obNome" autocomplete="given-name"></label>
+      </div>
+      <div class="ob-passo" hidden>
+        <div class="ob-emoji">🎯</div>
+        <h2>Para que você quer o inglês?</h2>
+        <p>Pode escolher mais de um.</p>
+        <div class="ob-chips">
+          <button type="button" class="ob-chip" data-obj="conversa">Conversar no dia a dia</button>
+          <button type="button" class="ob-chip" data-obj="viagem">Viajar</button>
+          <button type="button" class="ob-chip" data-obj="trabalho">Trabalho</button>
+          <button type="button" class="ob-chip" data-obj="estudos">Estudos e provas</button>
+          <button type="button" class="ob-chip" data-obj="séries e filmes">Séries e filmes</button>
+        </div>
+        <label class="ob-campo">Seu nível hoje
+          <select id="obNivel">
+            <option value="A1">Básico (A1)</option>
+            <option value="A2">Básico (A2)</option>
+            <option value="B1">Intermediário (B1)</option>
+            <option value="B2">Intermediário avançado (B2)</option>
+            <option value="C1">Avançado (C1)</option>
+            <option value="C2">Fluente (C2)</option>
+          </select>
+        </label>
+      </div>
+      <div class="ob-passo" hidden>
+        <div class="ob-emoji">⏰</div>
+        <h2>Que horas é bom para praticar?</h2>
+        <p>Eu te lembro todo dia nesse horário. Se o dia ainda não tiver contado, aviso de novo às 20h.</p>
+        <label class="ob-campo">Horário do lembrete<input id="obHora" type="time"></label>
+      </div>
+    </div>
+    <div class="tc-rodape ob-rodape">
+      <button class="secundario" id="obVoltar">Voltar</button>
+      <div class="ob-pontos"><span class="ob-ponto atual"></span><span class="ob-ponto"></span><span class="ob-ponto"></span></div>
+      <button class="grande" id="obSeguir">Continuar</button>
+    </div>
+  </div>
 
   <div class="modal" id="modal" hidden>
     <div class="caixa">
       <h3 id="modalTitulo"></h3>
       <div id="modalTexto"></div>
-      <button class="secundario" id="modalFechar">Fechar</button>
+      <div class="modal-botoes" id="modalBotoes"></div>
     </div>
   </div>
+  <div class="toast" id="toast" role="status" hidden></div>
 
   <script>var synapse = { exposeSynapse: function () {} };</script>
   <script src="vendor/capacitor.js"></script>
   <script src="vendor/preferences.js"></script>
   <script src="vendor/tts.js"></script>
+  <script src="vendor/local-notifications.js"></script>
+  <script src="vendor/filesystem.js"></script>
+  <script src="vendor/share.js"></script>
+  <script src="conteudo.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

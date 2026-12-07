@@ -1,46 +1,113 @@
-/* App de Inglês — fase 0 (protótipo do professor de IA)
-   Um chat só (texto, mensagem de voz e conversa mãos livres) e ligação ao vivo.
-   IA: Google Gemini por padrão; Groq como reserva. */
+/* App de Inglês — fase 1
+   Início (check-in, sequência, metas, atividade diária, missões), chat (texto e áudio),
+   ligação ao vivo com viva-voz, memória da professora, lembretes e backup.
+   IA: Google Gemini (chat, áudio e análises) e Gemini Live (ligação). */
 (function () {
   'use strict';
 
-  var VERSAO = '0.3';
+  var VERSAO = '0.4';
   var $ = function (id) { return document.getElementById(id); };
+  var C = window.CONTEUDO;
 
-  /* ---------------- armazenamento ---------------- */
+  /* =========================================================
+     Armazenamento e datas
+     ========================================================= */
   var Prefs = window.capacitorPreferences && window.capacitorPreferences.Preferences;
   var isNativo = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   function guardar(chave, valor) {
     var txt = JSON.stringify(valor);
-    if (isNativo && Prefs) return Prefs.set({ key: chave, value: txt });
+    if (isNativo && Prefs) return Prefs.set({ key: chave, value: txt }).catch(function () {});
     try { localStorage.setItem(chave, txt); } catch (e) {}
     return Promise.resolve();
   }
   function ler(chave) {
     if (isNativo && Prefs) {
-      return Prefs.get({ key: chave }).then(function (r) { return r && r.value ? JSON.parse(r.value) : null; });
+      return Prefs.get({ key: chave }).then(function (r) { return r && r.value ? JSON.parse(r.value) : null; }).catch(function () { return null; });
     }
     try { var v = localStorage.getItem(chave); return Promise.resolve(v ? JSON.parse(v) : null); }
     catch (e) { return Promise.resolve(null); }
   }
+  function apagar(chave) {
+    if (isNativo && Prefs) return Prefs.remove({ key: chave }).catch(function () {});
+    try { localStorage.removeItem(chave); } catch (e) {}
+    return Promise.resolve();
+  }
+  function dataStr(d) {
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  function hoje() { return dataStr(new Date()); }
+  function deStr(s) { var p = s.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
+  function somarDias(s, n) { var d = deStr(s); d.setDate(d.getDate() + n); return dataStr(d); }
+  function inicioSemana(s) { var d = deStr(s); var dia = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dia); return dataStr(d); } // segunda
+  function diasEntre(a, b) { return Math.round((deStr(b) - deStr(a)) / 86400000); }
 
+  /* =========================================================
+     Estado
+     ========================================================= */
   var PADRAO = {
     aluno: '', nivel: 'B1', objetivos: 'conversa e viagem', interesses: '',
     professor: 'Emma', sotaque: 'en-US', velocidade: '0.95', lerRespostas: true,
-    provedor: 'gemini', geminiKey: '', groqKey: '',
-    modeloTexto: 'gemini-3.5-flash-lite', modeloLive: 'gemini-3.8-live', vozLive: 'Kore',
-    modeloChat: 'openai/gpt-oss-120b', modeloVoz: 'whisper-large-v3-turbo',
-    interromper: false, vivaVoz: true
+    geminiKey: '', modeloTexto: 'gemini-3.5-flash-lite', modeloLive: 'gemini-3.8-live', vozLive: 'Kore',
+    interromper: false, vivaVoz: true,
+    lembreteHora: '19:00', metaConversas: 3, metaAtividades: 5,
+    onboardingFeito: false, inicio: '', ultimoBackup: '', missaoAtiva: ''
   };
   var cfg = Object.assign({}, PADRAO);
-  var historico = [];          // [{role:'user'|'assistant', content, audio?}]
-  var transcricaoLigacao = []; // falas da última ligação
+  var historico = [];            // chat: [{role, content, audio?}]
+  var perfil = perfilVazio();    // memória da professora
+  var diario = {};               // 'AAAA-MM-DD': {falas, conversas, atividade}
+  var cartoes = [];              // revisão espaçada
+  var missoes = {};              // id: 'AAAA-MM-DD' quando concluída
+  var atividade = null;          // atividade do dia
+  var transcricaoLigacao = [];
+  var sessao = { falas: 0, contou: false, ultimo: 0, falasMissao: 0 };
 
-  /* ---------------- a professora ---------------- */
+  function perfilVazio() {
+    return { erros: [], palavras: [], assuntos: [], gostos: [], conversas: 0, processadoAte: 0, nivelSugerido: '', conversasDesdeNivel: 0 };
+  }
+  function salvarTudo() {
+    guardar('cfg', cfg); salvarHistorico(); guardar('perfil', perfil); guardar('diario', diario);
+    guardar('cartoes', cartoes); guardar('missoes', missoes); guardar('atividade', atividade);
+  }
+  function salvarHistorico() {
+    if (historico.length > 200) {
+      var tirar = historico.length - 200;
+      historico = historico.slice(tirar);
+      perfil.processadoAte = Math.max(0, perfil.processadoAte - tirar);
+      guardar('perfil', perfil);
+    }
+    guardar('historico', historico);
+  }
+  function diaDe(s) {
+    if (!diario[s]) diario[s] = { falas: 0, conversas: 0, atividade: false };
+    return diario[s];
+  }
+  function diaContou(s) { var d = diario[s]; return !!(d && (d.atividade || d.falas >= 5)); }
+
+  /* =========================================================
+     A professora (prompt, memória e missões)
+     ========================================================= */
   var NIVEIS = {
     A1: 'beginner (CEFR A1)', A2: 'elementary (CEFR A2)', B1: 'intermediate (CEFR B1)',
     B2: 'upper-intermediate (CEFR B2)', C1: 'advanced (CEFR C1)', C2: 'proficient (CEFR C2)'
   };
+  function todasMissoes() {
+    var l = []; C.unidades.forEach(function (u) { u.missoes.forEach(function (m) { l.push(m); }); }); return l;
+  }
+  function missaoPorId(id) { return todasMissoes().filter(function (m) { return m.id === id; })[0] || null; }
+
+  function resumoMemoria() {
+    var p = perfil, linhas = [];
+    var erros = p.erros.slice().sort(function (a, b) { return b.n - a.n; }).slice(0, 5);
+    if (erros.length) linhas.push('- Recurring mistakes: ' + erros.map(function (e) { return '"' + e.errado + '" → "' + e.certo + '"'; }).join('; '));
+    var pal = p.palavras.slice(-8);
+    if (pal.length) linhas.push('- Recently learned words: ' + pal.map(function (w) { return w.en; }).join(', '));
+    if (p.assuntos.length) linhas.push('- Topics already discussed recently (avoid repeating unless the student asks): ' + p.assuntos.slice(0, 6).join(', '));
+    if (p.gostos.length) linhas.push('- Things the student likes: ' + p.gostos.slice(0, 8).join(', '));
+    if (!linhas.length) return '';
+    return 'What you remember about this student from past lessons:\n' + linhas.join('\n') +
+      '\nUse it naturally: bring back recent words, create chances to practice the recurring mistakes and suggest new topics they would enjoy. Never list this information back to the student.';
+  }
   function promptProfessor(modo) {
     var nome = cfg.aluno ? cfg.aluno : 'the student';
     var p = [
@@ -52,41 +119,49 @@
       'Adapt your vocabulary and sentence length to their level: mostly words they know, plus one or two useful new expressions.',
       'Keep each reply short (2 to 4 sentences) and end with a natural follow-up question, so the student talks more than you.',
       'If the student writes or speaks in Portuguese, help them say it in English and invite them to try.',
-      'Use Portuguese only for short explanations when the student is clearly stuck.'
+      'Use Portuguese only for short explanations when the student is clearly stuck.',
+      resumoMemoria()
     ];
+    var m = cfg.missaoAtiva ? missaoPorId(cfg.missaoAtiva) : null;
+    if (m) {
+      p.push('ROLE-PLAY MISSION "' + m.titulo + '": you play ' + m.papel + '. Goal for the student (in Portuguese): ' + m.objetivo +
+        ' Stay in character and keep the scene realistic. Give the student chances to use these expressions: ' +
+        m.expressoes.map(function (e) { return e[0]; }).join(' | ') +
+        '. When the student has reached the goal, congratulate them and say the mission is complete.');
+    }
     if (modo === 'ligacao') {
-      p.push('This is a live phone call. Do not use lists, emojis or formatting. Correct mistakes gently and briefly inside your answer, like "By the way, we say ...", then move on. Speak clearly and at a ' + (Number(cfg.velocidade) < 0.9 ? 'slow' : 'natural') + ' pace. Greet the student briefly and ask what they want to talk about.');
+      p.push('This is a live phone call. Do not use lists, emojis or formatting. Correct mistakes gently and briefly inside your answer, like "By the way, we say ...", then move on. Speak clearly and at a ' + (Number(cfg.velocidade) < 0.9 ? 'slow' : 'natural') + ' pace. ' +
+        (m ? 'Start the scene right away, in character.' : 'Greet the student briefly and ask what they want to talk about.'));
     } else {
       p.push('When the student makes a mistake, reply naturally first. Then, on a new last line, write "Correction:" followed by the corrected sentence and a very short reason. Only add it when there is a real mistake, at most one or two per reply. Never use markdown or emojis, because your reply may be read aloud.');
     }
     return p.filter(Boolean).join('\n');
   }
 
-  /* ---------------- erros amigáveis ---------------- */
+  /* =========================================================
+     IA: Gemini
+     ========================================================= */
+  var GEMINI = 'https://generativelanguage.googleapis.com/v1beta/';
   function detalheErro(txt) {
     var d = String(txt || '');
     try { var j = JSON.parse(d); d = (j.error && (j.error.message || j.error.status || j.error.code)) || d; } catch (e) {}
     return d.slice(0, 240);
   }
-  function erroAmigavel(status, txt, provedor) {
+  function erroAmigavel(status, txt) {
     var d = detalheErro(txt);
-    if (status === 401 || status === 403) return 'Chave recusada (' + provedor + '). Confira em Ajustes > Configuração técnica.';
-    if (status === 413 || (status === 429 && /per minute|TPM|RPM|minute/i.test(d))) return 'Muitas mensagens em pouco tempo para o plano grátis. Espere cerca de 1 minuto e tente de novo.';
-    if (status === 429) return 'O limite gratuito do dia acabou (' + provedor + '). Amanhã ele renova; enquanto isso, dá para trocar de provedor em Ajustes.';
-    if (status === 404) return 'Modelo não encontrado (' + provedor + '). Toque em "Testar as chaves" para o app escolher um disponível.\n(' + d + ')';
-    return 'Erro ' + status + ' (' + provedor + '): ' + d;
+    if (status === 401 || status === 403) return 'Chave do Google recusada. Confira em Ajustes > Configuração técnica.';
+    if (status === 429 && /minute|RPM|per min/i.test(d)) return 'Muitas mensagens em pouco tempo para o plano grátis. Espere cerca de 1 minuto e tente de novo.';
+    if (status === 429) return 'O limite gratuito do dia acabou. Amanhã ele renova.';
+    if (status === 404) return 'Modelo não encontrado. Toque em "Testar a chave" em Ajustes para o app escolher um disponível.\n(' + d + ')';
+    return 'Erro ' + status + ': ' + d;
   }
-  function precisaChave(qual) {
-    if (qual === 'gemini' && !cfg.geminiKey) throw new Error('Cole a chave do Google AI Studio em Ajustes > Configuração técnica.');
-    if (qual === 'groq' && !cfg.groqKey) throw new Error('Cole a chave da Groq em Ajustes > Configuração técnica, ou use o Gemini.');
+  function precisaChave() {
+    if (!cfg.geminiKey) throw new Error('Cole a chave do Google AI Studio em Ajustes > Configuração técnica.');
   }
-  function lerJson(r, provedor) {
-    if (!r.ok) return r.text().then(function (t) { throw new Error(erroAmigavel(r.status, t, provedor)); });
+  function lerJson(r) {
+    if (!r.ok) return r.text().then(function (t) { throw new Error(erroAmigavel(r.status, t)); });
     return r.json();
   }
-
-  /* ---------------- IA: Gemini ---------------- */
-  var GEMINI = 'https://generativelanguage.googleapis.com/v1beta/';
   function paraGemini(lista) {
     var out = [];
     lista.forEach(function (m) {
@@ -98,7 +173,7 @@
     return out;
   }
   function geminiGerar(sistema, contents, opcoes) {
-    precisaChave('gemini');
+    precisaChave();
     opcoes = opcoes || {};
     var corpo = {
       contents: contents,
@@ -108,90 +183,37 @@
     if (opcoes.esquema) { corpo.generationConfig.responseMimeType = 'application/json'; corpo.generationConfig.responseSchema = opcoes.esquema; }
     return fetch(GEMINI + 'models/' + encodeURIComponent(cfg.modeloTexto) + ':generateContent?key=' + encodeURIComponent(cfg.geminiKey), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo)
-    }).then(function (r) { return lerJson(r, 'Gemini'); }).then(function (j) {
+    }).then(lerJson).then(function (j) {
       var c = j.candidates && j.candidates[0];
       var txt = c && c.content && c.content.parts ? c.content.parts.map(function (p) { return p.text || ''; }).join('').trim() : '';
       if (!txt) throw new Error('A professora não conseguiu responder agora. Tente de novo.');
       return txt;
     });
   }
-  function geminiModelos() {
-    precisaChave('gemini');
-    return fetch(GEMINI + 'models?pageSize=200&key=' + encodeURIComponent(cfg.geminiKey))
-      .then(function (r) { return lerJson(r, 'Gemini'); })
-      .then(function (j) { return j.models || []; });
+  function geminiJson(sistema, contents, esquema, maxTokens) {
+    return geminiGerar(sistema, contents, { esquema: esquema, maxTokens: maxTokens || 1500, temperatura: 0.4 }).then(function (t) { return JSON.parse(t); });
   }
-
-  /* ---------------- IA: Groq (reserva) ---------------- */
-  function groqChat(mensagens, maxTokens) {
-    precisaChave('groq');
-    var corpo = { model: cfg.modeloChat, messages: mensagens, temperature: 0.7, max_tokens: maxTokens || 300 };
-    if (/gpt-oss|qwen/i.test(cfg.modeloChat)) { corpo.reasoning_effort = 'low'; corpo.max_tokens = (maxTokens || 300) + 300; }
-    return fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + cfg.groqKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify(corpo)
-    }).then(function (r) { return lerJson(r, 'Groq'); })
-      .then(function (j) { return (j.choices[0].message.content || '').trim(); });
-  }
-  function groqTranscrever(blob) {
-    precisaChave('groq');
-    var fd = new FormData();
-    var ext = (blob.type || '').indexOf('wav') >= 0 ? 'wav' : (blob.type || '').indexOf('mp4') >= 0 ? 'm4a' : 'webm';
-    fd.append('file', blob, 'fala.' + ext);
-    fd.append('model', cfg.modeloVoz);
-    fd.append('language', 'en');
-    return fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-      method: 'POST', headers: { 'Authorization': 'Bearer ' + cfg.groqKey }, body: fd
-    }).then(function (r) { return lerJson(r, 'Groq'); }).then(function (j) { return (j.text || '').trim(); });
-  }
-  function groqModelos() {
-    precisaChave('groq');
-    return fetch('https://api.groq.com/openai/v1/models', { headers: { 'Authorization': 'Bearer ' + cfg.groqKey } })
-      .then(function (r) { return lerJson(r, 'Groq'); })
-      .then(function (j) { return (j.data || []).filter(function (m) { return m.active !== false; }).map(function (m) { return m.id; }); });
-  }
-
-  /* ---------------- IA: camada única ---------------- */
-  // resposta da professora a um texto
-  function responder(lista) {
-    if (cfg.provedor === 'groq') {
-      return groqChat([{ role: 'system', content: promptProfessor('chat') }].concat(lista.slice(-12)));
+  function responder(lista, extraUsuario) {
+    var contents = paraGemini(lista.slice(-30));
+    if (extraUsuario) {
+      if (contents.length && contents[contents.length - 1].role === 'user') contents.push({ role: 'model', parts: [{ text: 'OK.' }] });
+      contents.push({ role: 'user', parts: [{ text: extraUsuario }] });
     }
-    return geminiGerar(promptProfessor('chat'), paraGemini(lista.slice(-30)));
+    return geminiGerar(promptProfessor('chat'), contents.length ? contents : [{ role: 'user', parts: [{ text: 'Hi!' }] }]);
   }
-  // resposta a uma mensagem de voz: devolve { transcricao, resposta }
   function responderAudio(lista, wav) {
-    if (cfg.provedor === 'groq') {
-      return groqTranscrever(wav).then(function (t) {
-        if (!t) return { transcricao: '', resposta: '' };
-        return responder(lista.concat([{ role: 'user', content: t }])).then(function (r) { return { transcricao: t, resposta: r }; });
-      });
-    }
     return blobParaBase64(wav).then(function (b64) {
       var contents = paraGemini(lista.slice(-30));
-      var pedido = { role: 'user', parts: [
+      if (contents.length && contents[contents.length - 1].role === 'user') contents.push({ role: 'model', parts: [{ text: 'OK.' }] });
+      contents.push({ role: 'user', parts: [
         { inlineData: { mimeType: 'audio/wav', data: b64 } },
         { text: 'This is a voice message from the student. Transcribe exactly what they said (keep their mistakes; if it was in Portuguese, transcribe it in Portuguese). Then reply as the teacher, following all your instructions, including the "Correction:" line when needed.' }
-      ] };
-      if (contents.length && contents[contents.length - 1].role === 'user') contents.push({ role: 'model', parts: [{ text: 'OK.' }] });
-      contents.push(pedido);
-      return geminiGerar(promptProfessor('chat'), contents, {
-        maxTokens: 800,
-        esquema: { type: 'OBJECT', properties: { transcription: { type: 'STRING' }, reply: { type: 'STRING' } }, required: ['transcription', 'reply'] }
-      }).then(function (txt) {
-        var j = JSON.parse(txt);
-        return { transcricao: (j.transcription || '').trim(), resposta: (j.reply || '').trim() };
-      });
+      ] });
+      return geminiJson(promptProfessor('chat'), contents,
+        { type: 'OBJECT', properties: { transcription: { type: 'STRING' }, reply: { type: 'STRING' } }, required: ['transcription', 'reply'] }, 800)
+        .then(function (j) { return { transcricao: (j.transcription || '').trim(), resposta: (j.reply || '').trim() }; });
     });
   }
-  // análise em português (feedback)
-  function analisar(sistema, texto) {
-    if (cfg.provedor === 'groq') return groqChat([{ role: 'system', content: sistema }, { role: 'user', content: texto }], 700);
-    return geminiGerar(sistema, [{ role: 'user', parts: [{ text: texto }] }], { maxTokens: 1200, temperatura: 0.4 });
-  }
-
-  /* ---------------- áudio ---------------- */
   function blobParaBase64(blob) {
     return new Promise(function (ok, falha) {
       var fr = new FileReader();
@@ -200,31 +222,164 @@
       fr.readAsDataURL(blob);
     });
   }
-  function pedirMicrofone() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      return Promise.reject(new Error('Este aparelho não liberou o microfone para o app.'));
-    }
-    return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
-      .catch(function () { throw new Error('Permita o uso do microfone para falar com a professora.'); });
+
+  /* =========================================================
+     Memória: análise das conversas
+     ========================================================= */
+  var ESQUEMA_ANALISE = {
+    type: 'OBJECT',
+    properties: {
+      feedback: { type: 'STRING' },
+      erros: { type: 'ARRAY', items: { type: 'OBJECT', properties: { errado: { type: 'STRING' }, certo: { type: 'STRING' } }, required: ['errado', 'certo'] } },
+      palavras: { type: 'ARRAY', items: { type: 'OBJECT', properties: { en: { type: 'STRING' }, pt: { type: 'STRING' } }, required: ['en', 'pt'] } },
+      assuntos: { type: 'ARRAY', items: { type: 'STRING' } },
+      gostos: { type: 'ARRAY', items: { type: 'STRING' } },
+      nivel: { type: 'STRING', enum: ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] }
+    },
+    required: ['feedback', 'erros', 'palavras', 'assuntos', 'gostos', 'nivel']
+  };
+  var PROMPT_ANALISE = 'Você é uma professora de inglês analisando uma conversa entre a professora (TEACHER) e uma aluna brasileira (STUDENT). Responda em JSON.\n' +
+    '- feedback: texto curto e encorajador em português do Brasil, sem markdown, com as partes "Erros e como corrigir" (até 5, frase da aluna e a correta), "Palavras e expressões novas" (até 6, com tradução), "Para soar mais natural" (até 3 dicas) e "Próxima conversa" (1 sugestão de tema).\n' +
+    '- erros: até 5 erros reais da aluna, com a frase dela (errado) e a corrigida (certo), curtas.\n' +
+    '- palavras: até 6 palavras ou expressões em inglês que ela aprendeu ou usou pela primeira vez, com tradução (pt).\n' +
+    '- assuntos: até 3 assuntos conversados, em português, 1 a 3 palavras cada.\n' +
+    '- gostos: coisas de que a aluna disse gostar (em português), se houver.\n' +
+    '- nivel: o nível CEFR que a fala da aluna demonstra.\n' +
+    'Se for transcrição automática de voz, ignore pequenos erros de transcrição. Nível atual da aluna: ';
+
+  function analisarConversa(falas) {
+    var texto = falas.slice(-40).map(function (m) { return (m.role === 'user' ? 'STUDENT: ' : 'TEACHER: ') + m.content; }).join('\n');
+    return geminiJson(PROMPT_ANALISE + cfg.nivel + '.', [{ role: 'user', parts: [{ text: texto }] }], ESQUEMA_ANALISE, 1800)
+      .then(function (r) { aprender(r); return r; });
   }
-  /* ---------------- voz da professora no chat ---------------- */
+  function normal(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9à-ú ]/gi, '').trim(); }
+  function novoCartao(frente, verso, tipo) {
+    var chave = normal(frente + '|' + verso);
+    if (cartoes.some(function (c) { return c.chave === chave; })) return;
+    cartoes.push({ chave: chave, frente: frente, verso: verso, tipo: tipo, caixa: 1, devido: somarDias(hoje(), 1) });
+  }
+  function aprender(r) {
+    (r.erros || []).slice(0, 5).forEach(function (e) {
+      if (!e.errado || !e.certo) return;
+      var k = normal(e.certo);
+      var ex = perfil.erros.filter(function (x) { return normal(x.certo) === k; })[0];
+      if (ex) { ex.n++; ex.ultima = hoje(); ex.errado = e.errado; }
+      else perfil.erros.push({ errado: e.errado, certo: e.certo, n: 1, ultima: hoje() });
+      novoCartao('Como corrigir: "' + e.errado + '"', e.certo, 'erro');
+    });
+    (r.palavras || []).slice(0, 6).forEach(function (w) {
+      if (!w.en) return;
+      if (perfil.palavras.some(function (x) { return normal(x.en) === normal(w.en); })) return;
+      perfil.palavras.push({ en: w.en, pt: w.pt || '', data: hoje() });
+      novoCartao(w.pt || w.en, w.en, 'palavra');
+    });
+    (r.assuntos || []).slice(0, 3).forEach(function (a) {
+      perfil.assuntos = [a].concat(perfil.assuntos.filter(function (x) { return normal(x) !== normal(a); })).slice(0, 20);
+    });
+    (r.gostos || []).forEach(function (g) {
+      if (!perfil.gostos.some(function (x) { return normal(x) === normal(g); })) perfil.gostos.unshift(g);
+    });
+    perfil.gostos = perfil.gostos.slice(0, 15);
+    perfil.erros = perfil.erros.slice(-60);
+    perfil.palavras = perfil.palavras.slice(-200);
+    perfil.conversas++;
+    perfil.conversasDesdeNivel = (perfil.conversasDesdeNivel || 0) + 1;
+    var ordem = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+    if (r.nivel && ordem.indexOf(r.nivel) > ordem.indexOf(cfg.nivel) && perfil.conversasDesdeNivel >= 10) perfil.nivelSugerido = r.nivel;
+    guardar('perfil', perfil); guardar('cartoes', cartoes);
+    renderInicio(); renderMemoria();
+  }
+  // analisa o que ainda não foi analisado do chat; silencioso = sem abrir a janela
+  var analisandoChat = null;
+  function analisarChatPendente(silencioso) {
+    var novas = historico.slice(perfil.processadoAte);
+    var falasAluna = novas.filter(function (m) { return m.role === 'user'; }).length;
+    if (falasAluna < (silencioso ? 6 : 2)) return Promise.resolve(null);
+    if (analisandoChat) return analisandoChat;
+    var ate = historico.length;
+    analisandoChat = analisarConversa(novas).then(function (r) {
+      perfil.processadoAte = ate; guardar('perfil', perfil);
+      return r;
+    }).then(function (r) { analisandoChat = null; return r; }, function (e) { analisandoChat = null; throw e; });
+    return analisandoChat;
+  }
+
+  /* =========================================================
+     Registro do dia (falas, conversas, missões)
+     ========================================================= */
+  function registrarFalaAluna(n) {
+    n = n || 1;
+    var agora = Date.now();
+    if (agora - sessao.ultimo > 30 * 60000) { sessao.falas = 0; sessao.contou = false; }
+    sessao.ultimo = agora;
+    sessao.falas += n;
+    var d = diaDe(hoje());
+    var contavaAntes = diaContou(hoje());
+    d.falas += n;
+    if (sessao.falas >= 5 && !sessao.contou) { sessao.contou = true; d.conversas++; }
+    if (cfg.missaoAtiva) {
+      sessao.falasMissao += n;
+      if (sessao.falasMissao >= 6 && !missoes[cfg.missaoAtiva]) {
+        missoes[cfg.missaoAtiva] = hoje(); guardar('missoes', missoes);
+        var m = missaoPorId(cfg.missaoAtiva);
+        avisoToast('Missão concluída: ' + (m ? m.titulo : '') + ' ✓');
+      }
+    }
+    guardar('diario', diario);
+    if (!contavaAntes && diaContou(hoje())) diaQueContou();
+    renderInicio();
+  }
+  function diaQueContou() {
+    avisoToast('🔥 Dia contou! Sequência de ' + calcularSequencia().dias + ' dia(s).');
+    agendarLembretes();
+  }
+
+  /* sequência com 2 folgas por semana (segunda a domingo) */
+  function calcularSequencia() {
+    var h = hoje(), inicio = cfg.inicio || h;
+    var faltas = {}, dias = 0;
+    var d = diaContou(h) ? h : somarDias(h, -1);
+    while (diasEntre(inicio, d) >= 0) {
+      if (diaContou(d)) dias++;
+      else {
+        var sem = inicioSemana(d);
+        faltas[sem] = (faltas[sem] || 0) + 1;
+        if (faltas[sem] > 2) break;
+      }
+      d = somarDias(d, -1);
+    }
+    // folgas que ainda restam nesta semana (hoje não conta como falta enquanto o dia não acaba)
+    var semAtual = inicioSemana(h), usadas = 0, x = semAtual;
+    while (diasEntre(x, h) > 0) { if (diasEntre(inicio, x) >= 0 && !diaContou(x)) usadas++; x = somarDias(x, 1); }
+    return { dias: dias, folgas: Math.max(0, 2 - usadas) };
+  }
+  function metasSemana() {
+    var sem = inicioSemana(hoje()), conv = 0, ativ = 0;
+    for (var i = 0; i < 7; i++) {
+      var d = diario[somarDias(sem, i)];
+      if (d) { conv += d.conversas || 0; if (d.atividade) ativ++; }
+    }
+    return { conversas: conv, atividades: ativ };
+  }
+
+  /* =========================================================
+     Voz da professora (texto para fala do Android)
+     ========================================================= */
   var TTS = window.capacitorTextToSpeech && window.capacitorTextToSpeech.TextToSpeech;
   function dividirCorrecao(texto) {
     var m = (texto || '').match(/\n?\s*(Correction:[\s\S]*)$/i);
     if (!m) return { principal: texto || '', correcao: '' };
     return { principal: texto.slice(0, m.index).trim(), correcao: m[1].trim() };
   }
-  function falar(texto) {
+  function falar(texto, idioma) {
     texto = dividirCorrecao(texto).principal.replace(/[*_#`]/g, '');
     if (!texto) return Promise.resolve();
-    var rate = Number(cfg.velocidade) || 0.95;
-    if (isNativo && TTS) {
-      return TTS.speak({ text: texto, lang: cfg.sotaque, rate: rate, pitch: 1.0, volume: 1.0, category: 'playback' }).catch(function () {});
-    }
+    var rate = Number(cfg.velocidade) || 0.95, lang = idioma || cfg.sotaque;
+    if (isNativo && TTS) return TTS.speak({ text: texto, lang: lang, rate: rate, pitch: 1.0, volume: 1.0, category: 'playback' }).catch(function () {});
     if (!window.speechSynthesis) return Promise.resolve();
     return new Promise(function (ok) {
       var u = new SpeechSynthesisUtterance(texto);
-      u.lang = cfg.sotaque; u.rate = rate; u.onend = ok; u.onerror = ok;
+      u.lang = lang; u.rate = rate; u.onend = ok; u.onerror = ok;
       speechSynthesis.cancel(); speechSynthesis.speak(u);
     });
   }
@@ -233,7 +388,9 @@
     else if (window.speechSynthesis) speechSynthesis.cancel();
   }
 
-  /* ---------------- UI do chat ---------------- */
+  /* =========================================================
+     Elementos comuns de tela
+     ========================================================= */
   function rolar(el) { el.scrollTop = el.scrollHeight; }
   function bolha(container, papel, texto, extra) {
     var d = document.createElement('div');
@@ -250,24 +407,44 @@
         c.className = 'corr'; c.textContent = '✏️ ' + partes.correcao;
         d.appendChild(c);
       }
-    } else {
-      d.textContent = texto;
-    }
+    } else d.textContent = texto;
     container.appendChild(d);
     rolar(container);
     return d;
   }
-  function renderChat() {
-    var el = $('chat');
-    el.innerHTML = '';
-    if (!historico.length) {
-      bolha(el, 'sistema', 'Diga oi para ' + (cfg.professor || 'Emma') + ' e escolha qualquer assunto. Escreva ou toque no 🎤 para mandar um áudio.');
-    }
-    historico.forEach(function (m) { bolha(el, m.role === 'user' ? 'aluno' : 'prof', m.content, m.audio ? 'audio' : ''); });
+  function el(tag, cls, texto) { var e = document.createElement(tag); if (cls) e.className = cls; if (texto != null) e.textContent = texto; return e; }
+  var toastTimer = null;
+  function avisoToast(t) {
+    var e = $('toast'); e.textContent = t; e.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { e.hidden = true; }, 3200);
   }
-  function salvarHistorico() { guardar('historico', historico.slice(-200)); }
+  function abrirModal(titulo, texto, botoes) {
+    $('modalTitulo').textContent = titulo;
+    $('modalTexto').textContent = texto;
+    var area = $('modalBotoes'); area.innerHTML = '';
+    (botoes || [{ texto: 'Fechar' }]).forEach(function (b) {
+      var x = el('button', b.classe || 'secundario', b.texto);
+      x.onclick = function () { $('modal').hidden = true; if (b.acao) b.acao(); };
+      area.appendChild(x);
+    });
+    $('modal').hidden = false;
+  }
 
+  /* =========================================================
+     Chat (texto e áudio)
+     ========================================================= */
   var ocupado = false;
+  function renderChat() {
+    var c = $('chat');
+    c.innerHTML = '';
+    if (!historico.length) bolha(c, 'sistema', 'Diga oi para ' + (cfg.professor || 'Emma') + ' e escolha qualquer assunto. Escreva ou toque no 🎤 para mandar um áudio.');
+    historico.forEach(function (m) {
+      if (m.role === 'marco') bolha(c, 'sistema', m.content);
+      else bolha(c, m.role === 'user' ? 'aluno' : 'prof', m.content, m.audio ? 'audio' : '');
+    });
+    renderFaixaMissao();
+  }
+  function conversaParaIA() { return historico.filter(function (m) { return m.role !== 'marco'; }); }
   function registrarResposta(resp, falarAgora) {
     historico.push({ role: 'assistant', content: resp });
     salvarHistorico();
@@ -278,48 +455,46 @@
   function enviarTexto(texto) {
     texto = (texto || '').trim();
     if (!texto || ocupado) return Promise.resolve();
+    try { precisaChave(); } catch (e) { bolha($('chat'), 'erro', e.message); return Promise.resolve(); }
     ocupado = true;
     historico.push({ role: 'user', content: texto });
     bolha($('chat'), 'aluno', texto);
+    registrarFalaAluna(1);
     var dig = bolha($('chat'), 'sistema', (cfg.professor || 'Emma') + ' está escrevendo…', 'digitando');
-    return responder(historico).then(function (resp) {
+    return responder(conversaParaIA()).then(function (resp) {
       dig.remove();
       return registrarResposta(resp, cfg.lerRespostas);
     }).catch(function (e) {
-      dig.remove(); historico.pop();
+      dig.remove(); historico.pop(); salvarHistorico();
       bolha($('chat'), 'erro', e.message);
     }).then(function () { ocupado = false; });
   }
-  // usado pelo 🎤 e pelo modo mãos livres; devolve uma promessa que termina depois da fala da professora
   function enviarAudio(wav, falarAgora) {
     ocupado = true;
     var aviso = bolha($('chat'), 'sistema', (cfg.professor || 'Emma') + ' está ouvindo seu áudio…', 'digitando');
-    return Promise.resolve().then(function () {
-      return responderAudio(historico, wav).then(function (res) {
-        aviso.remove();
-        if (!res.transcricao) { bolha($('chat'), 'erro', 'Não entendi o áudio. Tente de novo, um pouco mais perto do microfone.'); return; }
-        historico.push({ role: 'user', content: res.transcricao, audio: true });
-        bolha($('chat'), 'aluno', res.transcricao, 'audio');
-        if (!res.resposta) return;
-        return registrarResposta(res.resposta, falarAgora);
-      });
+    return responderAudio(conversaParaIA(), wav).then(function (res) {
+      aviso.remove();
+      if (!res.transcricao) { bolha($('chat'), 'erro', 'Não entendi o áudio. Tente de novo, um pouco mais perto do microfone.'); return; }
+      historico.push({ role: 'user', content: res.transcricao, audio: true });
+      bolha($('chat'), 'aluno', res.transcricao, 'audio');
+      registrarFalaAluna(1);
+      if (res.resposta) return registrarResposta(res.resposta, falarAgora);
     }).catch(function (e) {
       aviso.remove();
       bolha($('chat'), 'erro', e.message);
     }).then(function () { ocupado = false; });
   }
-
-  $('btnEnviar').onclick = function () {
-    var t = $('entrada').value; $('entrada').value = ''; ajustarAltura(); enviarTexto(t);
-  };
-  $('entrada').addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('btnEnviar').click(); }
-  });
+  $('btnEnviar').onclick = function () { var t = $('entrada').value; $('entrada').value = ''; ajustarAltura(); enviarTexto(t); };
+  $('entrada').addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('btnEnviar').click(); } });
   function ajustarAltura() { var t = $('entrada'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 120) + 'px'; }
   $('entrada').addEventListener('input', ajustarAltura);
 
-  // 🎤 mensagem de voz: toca para gravar, toca de novo para enviar.
-  // Grava o som cru do microfone e monta o WAV aqui mesmo (mesmo caminho da ligação, sem depender de conversão).
+  /* microfone: grava o som cru e monta o WAV aqui mesmo */
+  function pedirMicrofone() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error('Este aparelho não liberou o microfone para o app.'));
+    return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      .catch(function () { throw new Error('Permita o uso do microfone para falar com a professora.'); });
+  }
   var grav = null;
   function fmtTempo(ms) { var s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
   function montarWav(pedacos, taxaOrigem) {
@@ -356,7 +531,7 @@
   $('btnMicChat').onclick = function () {
     if (grav) { pararGravacao(true); return; }
     if (ocupado) return;
-    try { precisaChave(cfg.provedor === 'groq' ? 'groq' : 'gemini'); } catch (e) { bolha($('chat'), 'erro', e.message); return; }
+    try { precisaChave(); } catch (e) { bolha($('chat'), 'erro', e.message); return; }
     pararFala();
     pedirMicrofone().then(function (stream) {
       var AC = window.AudioContext || window.webkitAudioContext;
@@ -366,11 +541,7 @@
       var proc = ctx.createScriptProcessor(4096, 1, 1);
       var mudo = ctx.createGain(); mudo.gain.value = 0;
       grav = { stream: stream, ctx: ctx, src: src, proc: proc, pedacos: [], inicio: Date.now() };
-      proc.onaudioprocess = function (e) {
-        if (!grav) return;
-        var d = e.inputBuffer.getChannelData(0);
-        grav.pedacos.push(new Float32Array(d));
-      };
+      proc.onaudioprocess = function (e) { if (grav) grav.pedacos.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
       src.connect(proc); proc.connect(mudo); mudo.connect(ctx.destination);
       $('btnMicChat').classList.add('ativo');
       $('avisoGravando').hidden = false;
@@ -384,15 +555,329 @@
     }).catch(function (e) { bolha($('chat'), 'erro', e.message); });
   };
 
-  /* ---------------- ligação ao vivo (Gemini Live) ---------------- */
+  /* encerrar a conversa: feedback + memória */
+  function encerrarConversa() {
+    var novas = historico.slice(perfil.processadoAte).filter(function (m) { return m.role === 'user'; }).length;
+    if (novas < 2) {
+      abrirModal('Feedback da conversa', 'Converse um pouco mais (pelo menos duas falas suas desde o último feedback) para a ' + (cfg.professor || 'Emma') + ' analisar.');
+      return;
+    }
+    abrirModal('Feedback da conversa', 'Analisando a conversa…');
+    analisarChatPendente(false).then(function (r) {
+      historico.push({ role: 'marco', content: 'Conversa encerrada · feedback salvo' });
+      salvarHistorico(); sessao.falas = 0; sessao.contou = false;
+      if (cfg.missaoAtiva) sairMissao(true);
+      renderChat();
+      abrirModal('Feedback da conversa', r ? r.feedback : 'Nada novo para analisar.');
+    }).catch(function (e) { abrirModal('Feedback da conversa', e.message); });
+  }
+
+  /* =========================================================
+     Missões
+     ========================================================= */
+  function renderFaixaMissao() {
+    var m = cfg.missaoAtiva ? missaoPorId(cfg.missaoAtiva) : null;
+    ['faixaMissao', 'faixaMissaoLig'].forEach(function (id) {
+      var f = $(id);
+      f.hidden = !m;
+      if (m) f.querySelector('span').textContent = m.icone + ' Missão: ' + m.titulo + (missoes[m.id] ? ' ✓' : '');
+    });
+  }
+  function abrirMissao(id) {
+    var m = missaoPorId(id);
+    if (!m) return;
+    $('missaoTitulo').textContent = m.icone + ' ' + m.titulo;
+    $('missaoObjetivo').textContent = m.objetivo;
+    $('missaoStatus').textContent = missoes[id] ? 'Concluída em ' + deStr(missoes[id]).toLocaleDateString('pt-BR') + '. Dá para praticar de novo.' : 'Missão concluída quando você fizer pelo menos 6 falas na cena.';
+    var lista = $('missaoExpressoes'); lista.innerHTML = '';
+    m.expressoes.forEach(function (e) {
+      var li = el('li', 'expr');
+      var t = el('div', 'expr-txt');
+      t.appendChild(el('strong', null, e[0])); t.appendChild(el('span', null, e[1]));
+      var b = el('button', 'ouvir-grande', '🔊'); b.setAttribute('aria-label', 'Ouvir ' + e[0]);
+      b.onclick = function () { pararFala(); falar(e[0]); };
+      li.appendChild(t); li.appendChild(b); lista.appendChild(li);
+    });
+    $('btnMissaoChat').onclick = function () { fecharTelaMissao(); iniciarMissao(id, 'chat'); };
+    $('btnMissaoLig').onclick = function () { fecharTelaMissao(); iniciarMissao(id, 'ligacao'); };
+    $('telaMissao').hidden = false;
+  }
+  function fecharTelaMissao() { $('telaMissao').hidden = true; }
+  $('btnFecharMissao').onclick = fecharTelaMissao;
+  function iniciarMissao(id, onde) {
+    try { precisaChave(); } catch (e) { avisoToast(e.message); mostrarTela('ajustes'); return; }
+    var m = missaoPorId(id);
+    cfg.missaoAtiva = id; guardar('cfg', cfg);
+    sessao.falasMissao = 0;
+    renderFaixaMissao();
+    if (onde === 'ligacao') { mostrarTela('ligacao'); return; }
+    mostrarTela('chat');
+    historico.push({ role: 'marco', content: m.icone + ' Missão começou: ' + m.titulo });
+    salvarHistorico(); renderChat();
+    ocupado = true;
+    var dig = bolha($('chat'), 'sistema', (cfg.professor || 'Emma') + ' está preparando a cena…', 'digitando');
+    responder(conversaParaIA(), 'Start the role-play scene now, in character, with one short line.').then(function (resp) {
+      dig.remove(); return registrarResposta(resp, cfg.lerRespostas);
+    }).catch(function (e) { dig.remove(); bolha($('chat'), 'erro', e.message); })
+      .then(function () { ocupado = false; });
+  }
+  function sairMissao(silencioso) {
+    var m = missaoPorId(cfg.missaoAtiva);
+    cfg.missaoAtiva = ''; guardar('cfg', cfg);
+    if (m && !silencioso) { historico.push({ role: 'marco', content: 'Missão encerrada: ' + m.titulo }); salvarHistorico(); renderChat(); }
+    renderFaixaMissao(); renderInicio();
+  }
+  $('btnSairMissao').onclick = function () { sairMissao(false); };
+  $('btnSairMissaoLig').onclick = function () { if (!lig) sairMissao(true); };
+
+  /* =========================================================
+     Atividade curta diária e revisão de cartões
+     ========================================================= */
+  var gerandoAtividade = null;
+  function embaralhar(a) { a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  function questaoValida(q) {
+    return q && typeof q.pergunta === 'string' && q.pergunta.trim() && Array.isArray(q.opcoes) && q.opcoes.length === 4 &&
+      q.opcoes.every(function (o) { return typeof o === 'string' && o.trim(); }) &&
+      new Set(q.opcoes.map(function (o) { return o.trim().toLowerCase(); })).size === 4 &&
+      Number.isInteger(q.correta) && q.correta >= 0 && q.correta <= 3;
+  }
+  function questoesDoBanco(n) { return embaralhar(C.questoes).slice(0, n); }
+  function cartaoDoDia() {
+    var h = hoje();
+    var devidos = cartoes.filter(function (c) { return c.devido <= h; });
+    if (devidos.length) { var c = devidos[0]; return { frente: c.frente, verso: c.verso, chave: c.chave }; }
+    var exprs = []; todasMissoes().forEach(function (m) { m.expressoes.forEach(function (e) { exprs.push(e); }); });
+    var e = exprs[Math.floor(Math.random() * exprs.length)];
+    return { frente: e[1], verso: e[0], chave: '' };
+  }
+  function prepararAtividade() {
+    var h = hoje();
+    var semIA = !cfg.geminiKey || !navigator.onLine;
+    // reaproveita a de hoje; só refaz se ela saiu do banco por falta de chave/internet e agora dá para usar a IA
+    if (atividade && atividade.data === h && (atividade.fonte !== 'sem-ia' || atividade.feita || semIA)) return Promise.resolve(atividade);
+    if (gerandoAtividade) return gerandoAtividade;
+    var base = { data: h, questoes: [], cartao: cartaoDoDia(), curiosidade: '', feita: false, fonte: 'banco' };
+    var completar = function (qs, cur, fonte) {
+      var validas = (qs || []).filter(questaoValida).slice(0, 3);
+      base.questoes = validas.concat(questoesDoBanco(3 - validas.length));
+      base.curiosidade = (cur && String(cur).trim()) || C.curiosidades[Math.floor(Math.random() * C.curiosidades.length)];
+      base.fonte = validas.length ? fonte : 'banco';
+      atividade = base; guardar('atividade', atividade);
+      gerandoAtividade = null;
+      renderInicio();
+      return atividade;
+    };
+    if (semIA) { var r0 = completar(null, null); r0.fonte = 'sem-ia'; guardar('atividade', r0); return Promise.resolve(r0); }
+    var erros = perfil.erros.slice().sort(function (a, b) { return b.n - a.n; }).slice(0, 4)
+      .map(function (e) { return '"' + e.errado + '" → "' + e.certo + '"'; }).join('; ');
+    var proxima = todasMissoes().filter(function (m) { return !missoes[m.id]; })[0] || todasMissoes()[0];
+    var pedido = 'Crie uma atividade rápida de inglês para uma aluna brasileira de nível ' + cfg.nivel + ' (objetivos: ' + cfg.objetivos + ').\n' +
+      '- questoes: exatamente 3 questões de múltipla escolha, cada uma com pergunta em português, 4 opções diferentes (opcoes), o índice da correta de 0 a 3 (correta) e uma explicação curta em português (explicacao). Só uma opção pode ser correta.\n' +
+      (erros ? '- Pelo menos 2 questões devem treinar estes erros que ela costuma cometer: ' + erros + '.\n' : '- Foque em erros comuns de brasileiros nesse nível.\n') +
+      '- 1 questão sobre o tema "' + proxima.titulo + '".\n' +
+      '- curiosidade: 1 curiosidade curta e verdadeira sobre a língua inglesa ou sobre viajar para países de língua inglesa, em português (1 ou 2 frases).';
+    gerandoAtividade = geminiJson('', [{ role: 'user', parts: [{ text: pedido }] }], {
+      type: 'OBJECT',
+      properties: {
+        questoes: { type: 'ARRAY', items: { type: 'OBJECT', properties: { pergunta: { type: 'STRING' }, opcoes: { type: 'ARRAY', items: { type: 'STRING' } }, correta: { type: 'INTEGER' }, explicacao: { type: 'STRING' } }, required: ['pergunta', 'opcoes', 'correta', 'explicacao'] } },
+        curiosidade: { type: 'STRING' }
+      },
+      required: ['questoes', 'curiosidade']
+    }, 1500).then(function (j) { return completar(j.questoes, j.curiosidade, 'ia'); }, function () { return completar(null, null); });
+    return gerandoAtividade;
+  }
+
+  // a tela de atividade serve para a atividade do dia e para revisar cartões
+  var passo = null;
+  function abrirAtividade() {
+    $('telaAtividade').hidden = false;
+    $('atvConteudo').innerHTML = '';
+    $('atvConteudo').appendChild(el('p', 'atv-carregando', 'Preparando sua atividade…'));
+    prepararAtividade().then(function (a) {
+      var etapas = a.questoes.map(function (q) { return { tipo: 'questao', q: q }; });
+      etapas.push({ tipo: 'cartao', c: a.cartao });
+      etapas.push({ tipo: 'curiosidade', t: a.curiosidade });
+      passo = { modo: 'atividade', etapas: etapas, i: 0, acertos: 0 };
+      mostrarEtapa();
+    });
+  }
+  function abrirRevisao() {
+    var h = hoje();
+    var devidos = cartoes.filter(function (c) { return c.devido <= h; }).slice(0, 10);
+    if (!devidos.length) { avisoToast('Nenhum cartão para revisar hoje.'); return; }
+    $('telaAtividade').hidden = false;
+    passo = { modo: 'revisao', etapas: devidos.map(function (c) { return { tipo: 'cartao', c: c }; }), i: 0, acertos: 0 };
+    mostrarEtapa();
+  }
+  function fecharAtividade() { $('telaAtividade').hidden = true; passo = null; renderInicio(); }
+  $('btnFecharAtividade').onclick = fecharAtividade;
+  function progresso() {
+    var p = $('atvProgresso'); p.innerHTML = '';
+    passo.etapas.forEach(function (_, k) { p.appendChild(el('span', 'ponto' + (k < passo.i ? ' feito' : k === passo.i ? ' atual' : ''))); });
+  }
+  function proximaEtapa() { passo.i++; mostrarEtapa(); }
+  function mostrarEtapa() {
+    var area = $('atvConteudo'); area.innerHTML = '';
+    if (passo.i >= passo.etapas.length) return concluirAtividade();
+    progresso();
+    var e = passo.etapas[passo.i];
+    if (e.tipo === 'questao') {
+      area.appendChild(el('p', 'atv-rotulo', 'Questão ' + (passo.i + 1) + ' de 3'));
+      area.appendChild(el('h2', 'atv-pergunta', e.q.pergunta));
+      var lista = el('div', 'atv-opcoes');
+      var resp = el('div', 'atv-resposta'); resp.hidden = true;
+      e.q.opcoes.forEach(function (o, k) {
+        var b = el('button', 'atv-opcao', o);
+        b.onclick = function () {
+          Array.prototype.forEach.call(lista.children, function (x, j) {
+            x.disabled = true;
+            if (j === e.q.correta) x.classList.add('certa');
+          });
+          var acertou = k === e.q.correta;
+          if (!acertou) b.classList.add('errada'); else passo.acertos++;
+          resp.hidden = false;
+          resp.innerHTML = '';
+          resp.appendChild(el('strong', null, acertou ? 'Isso mesmo!' : 'Quase!'));
+          resp.appendChild(el('p', null, e.q.explicacao || ''));
+          var seg = el('button', 'grande', 'Continuar'); seg.onclick = proximaEtapa;
+          resp.appendChild(seg);
+        };
+        lista.appendChild(b);
+      });
+      area.appendChild(lista); area.appendChild(resp);
+    } else if (e.tipo === 'cartao') {
+      area.appendChild(el('p', 'atv-rotulo', passo.modo === 'revisao' ? 'Cartão ' + (passo.i + 1) + ' de ' + passo.etapas.length : 'Cartão de memorização'));
+      var cart = el('div', 'cartao');
+      cart.appendChild(el('p', 'cartao-frente', e.c.frente));
+      var verso = el('p', 'cartao-verso', e.c.verso); verso.hidden = true;
+      cart.appendChild(verso);
+      area.appendChild(cart);
+      var botoes = el('div', 'atv-botoes');
+      var revelar = el('button', 'grande', 'Mostrar resposta');
+      revelar.onclick = function () {
+        verso.hidden = false; revelar.remove();
+        falar(e.c.verso);
+        var nao = el('button', 'secundario', 'Não lembrei');
+        var sim = el('button', 'grande', 'Lembrei');
+        nao.onclick = function () { avaliarCartao(e.c, false); proximaEtapa(); };
+        sim.onclick = function () { avaliarCartao(e.c, true); passo.acertos++; proximaEtapa(); };
+        botoes.appendChild(nao); botoes.appendChild(sim);
+      };
+      botoes.appendChild(revelar);
+      area.appendChild(botoes);
+    } else {
+      area.appendChild(el('p', 'atv-rotulo', 'Curiosidade do dia'));
+      area.appendChild(el('p', 'atv-curiosidade', e.t));
+      var ok = el('button', 'grande', 'Concluir'); ok.onclick = proximaEtapa;
+      area.appendChild(ok);
+    }
+  }
+  var INTERVALOS = [0, 1, 3, 7, 14, 30];
+  function avaliarCartao(c, lembrou) {
+    var real = c.chave ? cartoes.filter(function (x) { return x.chave === c.chave; })[0] : null;
+    if (!real) return;
+    real.caixa = lembrou ? Math.min(5, real.caixa + 1) : 1;
+    real.devido = somarDias(hoje(), lembrou ? INTERVALOS[real.caixa] : 1);
+    guardar('cartoes', cartoes);
+  }
+  function concluirAtividade() {
+    var area = $('atvConteudo'); area.innerHTML = ''; $('atvProgresso').innerHTML = '';
+    if (passo.modo === 'atividade') {
+      var contavaAntes = diaContou(hoje());
+      atividade.feita = true; guardar('atividade', atividade);
+      diaDe(hoje()).atividade = true; guardar('diario', diario);
+      area.appendChild(el('div', 'atv-fim-emoji', '🎉'));
+      area.appendChild(el('h2', 'atv-pergunta', 'Atividade concluída!'));
+      area.appendChild(el('p', null, 'Você acertou ' + passo.acertos + ' de ' + passo.etapas.length + '. ' + (contavaAntes ? '' : 'Seu dia contou para a sequência.')));
+      if (!contavaAntes) diaQueContou();
+    } else {
+      area.appendChild(el('div', 'atv-fim-emoji', '🧠'));
+      area.appendChild(el('h2', 'atv-pergunta', 'Revisão feita!'));
+      area.appendChild(el('p', null, 'Você lembrou ' + passo.acertos + ' de ' + passo.etapas.length + ' cartões.'));
+    }
+    var b = el('button', 'grande', 'Voltar ao início'); b.onclick = fecharAtividade;
+    area.appendChild(b);
+  }
+
+  /* =========================================================
+     Tela Início
+     ========================================================= */
+  function renderInicio() {
+    if (!$('tela-inicio')) return;
+    var h = hoje();
+    var nome = cfg.aluno ? cfg.aluno.split(' ')[0] : '';
+    var hora = new Date().getHours();
+    $('saudacao').textContent = (hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite') + (nome ? ', ' + nome : '') + '!';
+    var dt = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+    $('dataHoje').textContent = dt.charAt(0).toUpperCase() + dt.slice(1);
+    var seq = calcularSequencia();
+    $('seqDias').textContent = seq.dias;
+    $('seqRotulo').textContent = seq.dias === 1 ? 'dia seguido' : 'dias seguidos';
+    $('folgas').textContent = '';
+    for (var i = 0; i < 2; i++) $('folgas').appendChild(el('span', 'folga' + (i < seq.folgas ? ' livre' : ''), '❄'));
+    $('folgasTxt').textContent = seq.folgas + (seq.folgas === 1 ? ' folga disponível' : ' folgas disponíveis') + ' nesta semana';
+    var contou = diaContou(h), d = diario[h] || { falas: 0 };
+    $('checkin').classList.toggle('feito', contou);
+    $('checkinIcone').textContent = contou ? '✓' : Math.min(5, d.falas) + '/5';
+    $('checkinTxt').textContent = contou ? 'Dia contou!' : 'Faça a atividade de 5 minutos ou 5 falas com a ' + (cfg.professor || 'Emma');
+    var aFeita = atividade && atividade.data === h && atividade.feita;
+    $('atvStatus').textContent = aFeita ? 'Feita hoje ✓' : '3 questões, 1 cartão e 1 curiosidade';
+    $('btnAtividade').textContent = aFeita ? 'Refazer' : 'Começar';
+    var ms = metasSemana();
+    barra('metaConv', ms.conversas, Number(cfg.metaConversas) || 3);
+    barra('metaAtiv', ms.atividades, Number(cfg.metaAtividades) || 5);
+    var devidos = cartoes.filter(function (c) { return c.devido <= h; }).length;
+    $('cardRevisao').hidden = devidos === 0;
+    $('revisaoTxt').textContent = devidos + (devidos === 1 ? ' cartão para revisar' : ' cartões para revisar');
+    // avisos
+    $('avisoNivel').hidden = !perfil.nivelSugerido;
+    if (perfil.nivelSugerido) $('avisoNivelTxt').textContent = 'A ' + (cfg.professor || 'Emma') + ' acha que você já está no nível ' + perfil.nivelSugerido + '. Quer subir?';
+    var semBackup = cfg.ultimoBackup ? diasEntre(cfg.ultimoBackup, h) > 7 : (cfg.inicio && diasEntre(cfg.inicio, h) > 7);
+    $('avisoBackup').hidden = !semBackup;
+    $('avisoChave').hidden = !!cfg.geminiKey;
+    // missões
+    C.unidades.forEach(function (u) {
+      $('unidadeTitulo').textContent = u.titulo;
+      var feitas = u.missoes.filter(function (m) { return missoes[m.id]; }).length;
+      $('unidadeProg').textContent = feitas + ' de ' + u.missoes.length + ' missões';
+      var lista = $('listaMissoes'); lista.innerHTML = '';
+      u.missoes.forEach(function (m) {
+        var b = el('button', 'missao' + (missoes[m.id] ? ' feita' : ''));
+        b.appendChild(el('span', 'missao-icone', m.icone));
+        b.appendChild(el('span', 'missao-nome', m.titulo));
+        b.appendChild(el('span', 'missao-check', missoes[m.id] ? '✓' : '›'));
+        b.onclick = function () { abrirMissao(m.id); };
+        lista.appendChild(b);
+      });
+    });
+  }
+  function barra(id, valor, meta) {
+    $(id + 'Txt').textContent = Math.min(valor, 99) + ' de ' + meta;
+    $(id + 'Barra').style.width = Math.min(100, Math.round(valor / meta * 100)) + '%';
+  }
+  $('btnConversar').onclick = function () { mostrarTela('chat'); };
+  $('btnAtividade').onclick = abrirAtividade;
+  $('btnRevisar').onclick = abrirRevisao;
+  $('btnNivelSim').onclick = function () {
+    cfg.nivel = perfil.nivelSugerido; perfil.nivelSugerido = ''; perfil.conversasDesdeNivel = 0;
+    guardar('cfg', cfg); guardar('perfil', perfil); preencherForm(); renderInicio();
+    avisoToast('Nível atualizado para ' + cfg.nivel + '.');
+  };
+  $('btnNivelNao').onclick = function () { perfil.nivelSugerido = ''; perfil.conversasDesdeNivel = 0; guardar('perfil', perfil); renderInicio(); };
+  $('btnBackupAviso').onclick = exportarBackup;
+  $('btnChaveAviso').onclick = function () { mostrarTela('ajustes'); $('tecnico').open = true; };
+
+  /* =========================================================
+     Ligação ao vivo (Gemini Live) com viva-voz
+     ========================================================= */
   var lig = null;
-  // plugin nativo do app: viva-voz, tela que apaga no ouvido e tela sempre acesa no viva-voz
   var Chamada = null;
   try { if (isNativo && window.capacitorExports && window.capacitorExports.registerPlugin) Chamada = window.capacitorExports.registerPlugin('Chamada'); } catch (e) {}
   function nativo(metodo, args) {
     if (!Chamada) return;
     try { var r = Chamada[metodo](args || {}); if (r && r.catch) r.catch(function () {}); } catch (e) {}
   }
+  function estadoLig(t) { $('estadoLigacao').textContent = t; }
   function aplicarVivaVoz() {
     var b = $('btnVivaVoz');
     b.classList.toggle('ligado', !!cfg.vivaVoz);
@@ -406,7 +891,6 @@
   }
   $('btnVivaVoz').onclick = function () { cfg.vivaVoz = !cfg.vivaVoz; guardar('cfg', cfg); aplicarVivaVoz(); };
 
-  /* animação da professora no viva-voz */
   function desenharOrbe() {
     if (!lig) return;
     lig.quadro = requestAnimationFrame(desenharOrbe);
@@ -430,47 +914,35 @@
     var v = lig.vozSuave, a = lig.alunaSuave;
     var cor = v >= a ? '34,211,238' : '167,139,250';
     var forca = Math.max(v, a);
-    // núcleo
     var r0 = 34 + forca * 26;
     var grad = g.createRadialGradient(c, c, 0, c, c, r0 * 1.8);
-    grad.addColorStop(0, 'rgba(' + cor + ',0.95)');
-    grad.addColorStop(0.45, 'rgba(' + cor + ',0.35)');
-    grad.addColorStop(1, 'rgba(' + cor + ',0)');
+    grad.addColorStop(0, 'rgba(' + cor + ',0.95)'); grad.addColorStop(0.45, 'rgba(' + cor + ',0.35)'); grad.addColorStop(1, 'rgba(' + cor + ',0)');
     g.fillStyle = grad; g.beginPath(); g.arc(c, c, r0 * 1.8, 0, Math.PI * 2); g.fill();
     g.fillStyle = 'rgba(255,255,255,' + (0.55 + forca * 0.4) + ')';
     g.beginPath(); g.arc(c, c, 10 + forca * 8, 0, Math.PI * 2); g.fill();
-    // anéis girando
     g.lineCap = 'round';
     g.strokeStyle = 'rgba(' + cor + ',0.8)'; g.lineWidth = 2;
-    g.setLineDash([14, 10]); g.beginPath(); g.arc(c, c, 70, t * 0.8, t * 0.8 + Math.PI * 2); g.stroke();
-    g.setLineDash([]);
+    g.setLineDash([14, 10]); g.beginPath(); g.arc(c, c, 70, t * 0.8, t * 0.8 + Math.PI * 2); g.stroke(); g.setLineDash([]);
     g.lineWidth = 3; g.strokeStyle = 'rgba(' + cor + ',0.55)';
-    for (var k = 0; k < 3; k++) {
-      var ini = -t * 0.5 + k * (Math.PI * 2 / 3);
-      g.beginPath(); g.arc(c, c, 88, ini, ini + 1.2 + forca * 0.6); g.stroke();
-    }
-    // barras de frequência em volta
+    for (var k = 0; k < 3; k++) { var ini = -t * 0.5 + k * (Math.PI * 2 / 3); g.beginPath(); g.arc(c, c, 88, ini, ini + 1.2 + forca * 0.6); g.stroke(); }
     var n = 64;
     for (var j = 0; j < n; j++) {
       var val = bins ? bins[2 + Math.floor(j * 0.7)] / 255 : 0;
       var amp = Math.max(val * v * 1.6, a * 0.5 * (0.5 + 0.5 * Math.sin(t * 8 + j)));
-      var ang = (j / n) * Math.PI * 2 + t * 0.15;
-      var r1 = 100, r2 = 100 + 4 + amp * 22;
+      var ang = (j / n) * Math.PI * 2 + t * 0.15, r1 = 100, r2 = 104 + amp * 22;
       g.strokeStyle = 'rgba(' + cor + ',' + (0.35 + amp * 0.65) + ')'; g.lineWidth = 2;
       g.beginPath(); g.moveTo(c + Math.cos(ang) * r1, c + Math.sin(ang) * r1); g.lineTo(c + Math.cos(ang) * r2, c + Math.sin(ang) * r2); g.stroke();
     }
-    // aro externo com marcas
     g.strokeStyle = 'rgba(' + cor + ',0.35)'; g.lineWidth = 1;
     g.beginPath(); g.arc(c, c, 124, 0, Math.PI * 2); g.stroke();
-    for (var m = 0; m < 12; m++) {
-      var am = m / 12 * Math.PI * 2 - t * 0.1;
+    for (var mm = 0; mm < 12; mm++) {
+      var am = mm / 12 * Math.PI * 2 - t * 0.1;
       g.beginPath(); g.moveTo(c + Math.cos(am) * 118, c + Math.sin(am) * 118); g.lineTo(c + Math.cos(am) * 124, c + Math.sin(am) * 124); g.stroke();
     }
   }
-  function estadoLig(t) { $('estadoLigacao').textContent = t; }
   function b64DeBytes(bytes) {
-    var s = '', passo = 0x8000;
-    for (var i = 0; i < bytes.length; i += passo) s += String.fromCharCode.apply(null, bytes.subarray(i, i + passo));
+    var s = '', p = 0x8000;
+    for (var i = 0; i < bytes.length; i += p) s += String.fromCharCode.apply(null, bytes.subarray(i, i + p));
     return btoa(s);
   }
   function bytesDeB64(b64) {
@@ -478,31 +950,25 @@
     for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
     return out;
   }
-  // tentativas de configuração, da mais completa para a mais simples
   function mensagemSetup(tentativa) {
     var fala = { voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.vozLive || 'Kore' } } };
-    var setup = {
-      model: 'models/' + cfg.modeloLive,
-      systemInstruction: { parts: [{ text: promptProfessor('ligacao') }] },
-      inputAudioTranscription: {}, outputAudioTranscription: {}
-    };
+    var setup = { model: 'models/' + cfg.modeloLive, systemInstruction: { parts: [{ text: promptProfessor('ligacao') }] }, inputAudioTranscription: {}, outputAudioTranscription: {} };
     var vad = { automaticActivityDetection: { disabled: false, startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH', endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH', prefixPaddingMs: 40, silenceDurationMs: 500 } };
     if (tentativa === 1) { setup.generationConfig = { responseModalities: ['AUDIO'], speechConfig: fala }; setup.realtimeInputConfig = vad; }
     else if (tentativa === 2) { setup.responseModalities = ['AUDIO']; setup.speechConfig = fala; setup.realtimeInputConfig = vad; }
-    else { setup.generationConfig = { responseModalities: ['AUDIO'], speechConfig: fala }; }
+    else setup.generationConfig = { responseModalities: ['AUDIO'], speechConfig: fala };
     return { setup: setup };
   }
+  function comecarLigacaoUI() { if (lig) { ctxSaida(); lig.quadro = requestAnimationFrame(desenharOrbe); aplicarVivaVoz(); } }
   function ligar(tentativa) {
-    try { precisaChave('gemini'); } catch (e) { bolha($('chatLig'), 'erro', e.message); return; }
+    try { precisaChave(); } catch (e) { bolha($('chatLig'), 'erro', e.message); return; }
     tentativa = tentativa || 1;
     pararFala();
     estadoLig('Chamando…');
     $('btnLigar').textContent = 'Desligar'; $('btnLigar').classList.add('parar');
-    if (tentativa === 1) { transcricaoLigacao = []; $('chatLig').innerHTML = ''; $('btnFeedbackLig').hidden = true; }
-    var url = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' + encodeURIComponent(cfg.geminiKey);
-    var ws = new WebSocket(url);
-    lig = { ws: ws, tentativa: tentativa, pronto: false, fontes: [], proximo: 0, falaAluno: null, falaProf: null, encerrando: false,
-            falandoAte: 0, vozDesde: 0, silencioDesde: 0, falouNoTurno: false };
+    if (tentativa === 1) { transcricaoLigacao = []; $('chatLig').innerHTML = ''; $('btnFeedbackLig').hidden = true; ultimaAnaliseLig = null; }
+    var ws = new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' + encodeURIComponent(cfg.geminiKey));
+    lig = { ws: ws, tentativa: tentativa, pronto: false, fontes: [], proximo: 0, falaAluno: null, falaProf: null, encerrando: false, silencioDesde: 0, falouNoTurno: false };
     ws.onopen = function () { ws.send(JSON.stringify(mensagemSetup(tentativa))); };
     ws.onmessage = function (ev) {
       var tratar = function (txt) { try { mensagemLive(JSON.parse(txt)); } catch (e) {} };
@@ -514,18 +980,14 @@
       if (!atual || atual.ws !== ws) return;
       var motivo = ev.reason || ('código ' + ev.code);
       if (!atual.pronto && !atual.encerrando && atual.tentativa < 3) {
-        limparLigacao(true);
-        ligar(atual.tentativa + 1);
-        if (lig) { ctxSaida(); lig.quadro = requestAnimationFrame(desenharOrbe); aplicarVivaVoz(); }
-        return;
+        limparLigacao(true); ligar(atual.tentativa + 1); comecarLigacaoUI(); return;
       }
       var foiUsuario = atual.encerrando;
       limparLigacao(false);
       if (!foiUsuario) {
         var dica = /quota|exhaust|429/i.test(motivo) ? 'Limite gratuito da ligação atingido por agora.'
-          : /not found|unsupported|model/i.test(motivo) ? 'O modelo da ligação não aceitou. Confira o nome em Ajustes > Configuração técnica ("Testar as chaves" lista os disponíveis).'
-          : /API key|permission|denied/i.test(motivo) ? 'A chave do Google foi recusada. Confira em Ajustes.'
-          : '';
+          : /not found|unsupported|model/i.test(motivo) ? 'O modelo da ligação não aceitou. Confira em Ajustes > Configuração técnica ("Testar a chave" lista os disponíveis).'
+          : /API key|permission|denied/i.test(motivo) ? 'A chave do Google foi recusada. Confira em Ajustes.' : '';
         bolha($('chatLig'), 'erro', 'A ligação caiu: ' + motivo + (dica ? '\n' + dica : ''));
       }
     };
@@ -543,7 +1005,6 @@
       estadoLig('No ar: pode falar');
       iniciarMicLive().then(function () {
         if (!lig) return;
-        // o microfone liga o modo de chamada do Android; só depois escolhemos alto-falante ou ouvido
         nativo('iniciar', { vivaVoz: !!cfg.vivaVoz });
         setTimeout(function () { if (lig) nativo('alternar', { vivaVoz: !!cfg.vivaVoz }); }, 700);
         aplicarVivaVoz();
@@ -577,8 +1038,7 @@
   function iniciarMicLive() {
     return pedirMicrofone().then(function (stream) {
       if (!lig) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
-      var AC = window.AudioContext || window.webkitAudioContext;
-      var ctx;
+      var AC = window.AudioContext || window.webkitAudioContext, ctx;
       try { ctx = new AC({ sampleRate: 16000 }); } catch (e) { ctx = new AC(); }
       var src = ctx.createMediaStreamSource(stream);
       var proc = ctx.createScriptProcessor(1024, 1, 1);
@@ -587,23 +1047,19 @@
       proc.onaudioprocess = function (e) {
         if (!lig || !lig.pronto || lig.ws.readyState !== 1) return;
         var entrada = e.inputBuffer.getChannelData(0);
-        var n = Math.floor(entrada.length / razao);
-        var pcm = new Int16Array(n), soma = 0;
-        // sem fone, o microfone fica mudo enquanto a professora fala (evita que ela ouça a si mesma)
-        // (só no viva-voz: no ouvido o som da professora não volta para o microfone)
+        var n = Math.floor(entrada.length / razao), pcm = new Int16Array(n), soma = 0;
+        // no viva-voz sem fone, o microfone fica mudo enquanto a professora fala
         var professoraFalando = lig.ctxOut && lig.ctxOut.currentTime < lig.proximo + 0.25;
         var mutar = professoraFalando && cfg.vivaVoz && !cfg.interromper;
         for (var i = 0; i < n; i++) {
           var v = mutar ? 0 : entrada[Math.floor(i * razao)];
-          soma += v * v;
-          v = Math.max(-1, Math.min(1, v));
+          soma += v * v; v = Math.max(-1, Math.min(1, v));
           pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
         }
         var rms = Math.sqrt(soma / Math.max(1, n));
         lig.nivelMic = rms;
         $('nivelLig').style.width = Math.min(100, rms * 600) + '%';
         lig.ws.send(JSON.stringify({ realtimeInput: { audio: { data: b64DeBytes(new Uint8Array(pcm.buffer)), mimeType: 'audio/pcm;rate=16000' } } }));
-        // fim de fala detectado também no celular: avisa o servidor para responder sem esperar
         var agora = Date.now();
         if (rms > 0.03) { lig.falouNoTurno = true; lig.silencioDesde = 0; }
         else if (lig.falouNoTurno) {
@@ -635,8 +1091,7 @@
     var bytes = bytesDeB64(b64);
     var amostras = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.length / 2));
     var ctx = ctxSaida();
-    var buf = ctx.createBuffer(1, amostras.length, taxa);
-    var canal = buf.getChannelData(0);
+    var buf = ctx.createBuffer(1, amostras.length, taxa), canal = buf.getChannelData(0);
     for (var i = 0; i < amostras.length; i++) canal[i] = amostras[i] / 32768;
     var fonte = ctx.createBufferSource();
     fonte.buffer = buf; fonte.connect(lig.analisador || ctx.destination);
@@ -651,6 +1106,7 @@
     lig.fontes.forEach(function (f) { try { f.stop(); } catch (e) {} });
     lig.fontes = []; lig.proximo = 0;
   }
+  var ultimaAnaliseLig = null;
   function limparLigacao(silencioso) {
     if (!lig) return;
     pararAudioLive();
@@ -666,9 +1122,26 @@
     if (!silencioso) {
       $('btnLigar').textContent = '📞 Ligar'; $('btnLigar').classList.remove('parar');
       estadoLig('Desligado');
-      var falasAluna = transcricaoLigacao.filter(function (m) { return m.role === 'user'; }).length;
-      $('btnFeedbackLig').hidden = falasAluna < 2;
+      posLigacao();
     }
+  }
+  // depois da ligação: conta as falas, conclui missão e guarda o que a professora aprendeu
+  function posLigacao() {
+    var falasAluna = transcricaoLigacao.filter(function (m) { return m.role === 'user' && m.content.trim(); }).length;
+    $('btnFeedbackLig').hidden = falasAluna < 2;
+    if (!falasAluna) return;
+    var d = diaDe(hoje()), contavaAntes = diaContou(hoje());
+    d.falas += falasAluna;
+    if (falasAluna >= 3) d.conversas++;
+    if (cfg.missaoAtiva && falasAluna >= 6 && !missoes[cfg.missaoAtiva]) {
+      missoes[cfg.missaoAtiva] = hoje(); guardar('missoes', missoes);
+      avisoToast('Missão concluída ✓');
+    }
+    if (cfg.missaoAtiva) sairMissao(true);
+    guardar('diario', diario);
+    if (!contavaAntes && diaContou(hoje())) diaQueContou();
+    renderInicio();
+    if (falasAluna >= 2 && cfg.geminiKey) ultimaAnaliseLig = analisarConversa(transcricaoLigacao.slice());
   }
   function desligar() {
     if (!lig) return;
@@ -676,39 +1149,152 @@
     try { lig.ws.close(); } catch (e) {}
     limparLigacao(false);
   }
-  $('btnLigar').onclick = function () {
-    if (lig) { desligar(); return; }
-    ligar(1);
-    if (lig) { ctxSaida(); lig.quadro = requestAnimationFrame(desenharOrbe); aplicarVivaVoz(); } // o áudio de saída precisa nascer de um toque
-  };
+  $('btnLigar').onclick = function () { if (lig) { desligar(); return; } ligar(1); comecarLigacaoUI(); };
   $('chkInterromper').onchange = function () { cfg.interromper = this.checked; guardar('cfg', cfg); };
-
-  /* ---------------- feedback (chat e ligação) ---------------- */
-  function abrirModal(titulo, texto) {
-    $('modalTitulo').textContent = titulo; $('modalTexto').textContent = texto; $('modal').hidden = false;
+  function feedbackLigacao() {
+    if (!ultimaAnaliseLig) { abrirModal('Feedback da ligação', 'Converse um pouco mais (pelo menos duas falas suas) para gerar o feedback.'); return; }
+    abrirModal('Feedback da ligação', 'Analisando a ligação…');
+    ultimaAnaliseLig.then(function (r) { abrirModal('Feedback da ligação', r.feedback); })
+      .catch(function (e) { abrirModal('Feedback da ligação', e.message); ultimaAnaliseLig = null; });
   }
-  $('modalFechar').onclick = function () { $('modal').hidden = true; };
-  var PROMPT_FEEDBACK = 'Você é uma professora de inglês. Analise a conversa e escreva um feedback curto e encorajador em português do Brasil, sem markdown, com estas partes: "Erros e como corrigir" (até 5, com a frase da aluna e a correta), "Palavras e expressões novas" (até 6, com tradução), "Para soar mais natural" (até 3 dicas), "Próxima conversa" (1 sugestão de tema). Se a conversa for uma transcrição automática de voz, ignore pequenos erros de transcrição. Nível da aluna: ';
-  function gerarFeedback(titulo, falas) {
-    if (falas.filter(function (m) { return m.role === 'user'; }).length < 2) {
-      abrirModal(titulo, 'Converse um pouco mais (pelo menos duas falas suas) para gerar o feedback.');
+  $('btnFeedbackLig').onclick = feedbackLigacao;
+
+  /* =========================================================
+     Lembretes (notificações locais)
+     ========================================================= */
+  var LN = window.capacitorLocalNotifications && window.capacitorLocalNotifications.LocalNotifications;
+  function pedirPermissaoLembretes() {
+    if (!isNativo || !LN) return Promise.resolve(false);
+    return LN.requestPermissions().then(function (r) { return r.display === 'granted'; }).catch(function () { return false; });
+  }
+  function agendarLembretes() {
+    if (!isNativo || !LN) return Promise.resolve();
+    return LN.checkPermissions().then(function (p) {
+      if (p.display !== 'granted') return;
+      var ids = [100]; for (var i = 0; i < 7; i++) ids.push(200 + i);
+      return LN.createChannel({ id: 'lembretes', name: 'Lembretes de estudo', importance: 4 }).catch(function () {})
+        .then(function () { return LN.cancel({ notifications: ids.map(function (id) { return { id: id }; }) }).catch(function () {}); })
+        .then(function () {
+          var hm = (cfg.lembreteHora || '19:00').split(':');
+          var lista = [{
+            id: 100, channelId: 'lembretes', title: 'Hora do inglês!',
+            body: 'Bora praticar 5 minutinhos com a ' + (cfg.professor || 'Emma') + '?',
+            schedule: { on: { hour: +hm[0], minute: +hm[1] }, allowWhileIdle: true }
+          }];
+          var agora = new Date();
+          for (var k = 0; k < 7; k++) {
+            var dia = somarDias(hoje(), k);
+            if (diaContou(dia)) continue;
+            var quando = deStr(dia); quando.setHours(20, 0, 0, 0);
+            if (quando <= agora) continue;
+            lista.push({ id: 200 + k, channelId: 'lembretes', title: 'Seu dia ainda não contou',
+              body: 'Uma atividade de 5 minutos mantém sua sequência 🔥', schedule: { at: quando, allowWhileIdle: true } });
+          }
+          return LN.schedule({ notifications: lista });
+        });
+    }).catch(function () {});
+  }
+
+  /* =========================================================
+     Backup
+     ========================================================= */
+  var FS = window.capacitorFilesystemPluginCapacitor && window.capacitorFilesystemPluginCapacitor.Filesystem;
+  var Share = window.capacitorShare && window.capacitorShare.Share;
+  function dadosBackup() {
+    var c = Object.assign({}, cfg); delete c.geminiKey;
+    return { app: 'app-ingles', versao: VERSAO, data: new Date().toISOString(), cfg: c, historico: historico, perfil: perfil, diario: diario, cartoes: cartoes, missoes: missoes };
+  }
+  function exportarBackup() {
+    var json = JSON.stringify(dadosBackup());
+    var nome = 'backup-app-ingles-' + hoje() + '.json';
+    var marcar = function () { cfg.ultimoBackup = hoje(); guardar('cfg', cfg); renderInicio(); };
+    if (isNativo && FS && Share) {
+      FS.writeFile({ path: nome, data: json, directory: 'CACHE', encoding: 'utf8' })
+        .then(function (r) { return Share.share({ title: 'Backup do app de inglês', files: [r.uri] }); })
+        .then(marcar)
+        .catch(function (e) { if (!/cancel/i.test(String(e && e.message))) avisoToast('Não foi possível exportar: ' + (e && e.message)); });
       return;
     }
-    abrirModal(titulo, 'Preparando…');
-    var texto = falas.slice(-40).map(function (m) { return (m.role === 'user' ? 'STUDENT: ' : 'TEACHER: ') + m.content; }).join('\n');
-    analisar(PROMPT_FEEDBACK + cfg.nivel + '.', texto)
-      .then(function (r) { abrirModal(titulo, r); })
-      .catch(function (e) { abrirModal(titulo, e.message); });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+    marcar();
   }
-  $('btnRelatorio').onclick = function () {
-    if (telaAtual === 'ligacao') gerarFeedback('Feedback da ligação', transcricaoLigacao);
-    else gerarFeedback('Feedback da conversa', historico);
-  };
-  $('btnFeedbackLig').onclick = function () { gerarFeedback('Feedback da ligação', transcricaoLigacao); };
+  function importarBackup(arquivo) {
+    var fr = new FileReader();
+    fr.onload = function () {
+      var d;
+      try { d = JSON.parse(fr.result); } catch (e) { avisoToast('Arquivo inválido.'); return; }
+      if (!d || d.app !== 'app-ingles') { avisoToast('Este arquivo não é um backup do app de inglês.'); return; }
+      abrirModal('Restaurar backup', 'Isso substitui o histórico, a memória da professora, a sequência e os cartões deste celular pelos do backup de ' +
+        new Date(d.data).toLocaleDateString('pt-BR') + '. A chave do Google deste celular continua.', [
+        { texto: 'Cancelar' },
+        { texto: 'Restaurar', classe: 'grande', acao: function () {
+          var chave = cfg.geminiKey;
+          cfg = Object.assign({}, PADRAO, d.cfg || {}, { geminiKey: chave, onboardingFeito: true });
+          historico = d.historico || []; perfil = Object.assign(perfilVazio(), d.perfil || {});
+          diario = d.diario || {}; cartoes = d.cartoes || []; missoes = d.missoes || {}; atividade = null;
+          salvarTudo(); preencherForm(); renderChat(); renderInicio(); renderMemoria(); agendarLembretes();
+          avisoToast('Backup restaurado.');
+        } }
+      ]);
+    };
+    fr.readAsText(arquivo);
+  }
+  $('btnExportar').onclick = exportarBackup;
+  $('btnImportar').onclick = function () { $('arquivoBackup').click(); };
+  $('arquivoBackup').onchange = function () { if (this.files[0]) importarBackup(this.files[0]); this.value = ''; };
 
-  /* ---------------- abas ---------------- */
-  var telaAtual = 'chat';
+  /* =========================================================
+     Primeiro acesso
+     ========================================================= */
+  var obPasso = 0;
+  function abrirOnboarding() {
+    $('obNome').value = cfg.aluno || '';
+    $('obNivel').value = cfg.nivel;
+    $('obHora').value = cfg.lembreteHora || '19:00';
+    var objs = (cfg.objetivos || '').toLowerCase();
+    Array.prototype.forEach.call(document.querySelectorAll('.ob-chip'), function (c) {
+      c.classList.toggle('sel', objs.indexOf(c.getAttribute('data-obj').toLowerCase()) >= 0);
+      c.onclick = function () { c.classList.toggle('sel'); };
+    });
+    obPasso = 0; mostrarOb();
+    $('onboarding').hidden = false;
+  }
+  function mostrarOb() {
+    Array.prototype.forEach.call(document.querySelectorAll('.ob-passo'), function (p, k) { p.hidden = k !== obPasso; });
+    Array.prototype.forEach.call(document.querySelectorAll('.ob-ponto'), function (p, k) { p.classList.toggle('atual', k === obPasso); });
+    $('obVoltar').style.visibility = obPasso ? 'visible' : 'hidden';
+    $('obSeguir').textContent = obPasso === 2 ? 'Começar' : 'Continuar';
+  }
+  $('obVoltar').onclick = function () { if (obPasso) { obPasso--; mostrarOb(); } };
+  $('obSeguir').onclick = function () {
+    if (obPasso === 0) {
+      if (!$('obNome').value.trim()) { $('obNome').focus(); return; }
+      cfg.aluno = $('obNome').value.trim();
+    } else if (obPasso === 1) {
+      var sel = Array.prototype.filter.call(document.querySelectorAll('.ob-chip.sel'), function () { return true; })
+        .map(function (c) { return c.getAttribute('data-obj'); });
+      if (sel.length) cfg.objetivos = sel.join(', ');
+      cfg.nivel = $('obNivel').value;
+    }
+    if (obPasso < 2) { obPasso++; mostrarOb(); return; }
+    cfg.lembreteHora = $('obHora').value || '19:00';
+    cfg.onboardingFeito = true;
+    guardar('cfg', cfg); preencherForm();
+    $('onboarding').hidden = true;
+    pedirPermissaoLembretes().then(agendarLembretes);
+    renderInicio(); renderChat();
+    if (!cfg.geminiKey) { mostrarTela('ajustes'); $('tecnico').open = true; avisoToast('Falta só a chave do Google para conversar.'); }
+    else mostrarTela('inicio');
+  };
+
+  /* =========================================================
+     Abas e cabeçalho
+     ========================================================= */
+  var telaAtual = 'inicio';
   var TITULOS = {
+    inicio: ['Início', 'Seu inglês de hoje'],
     chat: ['Professora', 'Escreva ou mande áudio pelo 🎤'],
     ligacao: ['Ligação', 'Conversa ao vivo'],
     ajustes: ['Ajustes', 'Aluna, professora e configuração']
@@ -718,102 +1304,153 @@
   });
   function mostrarTela(t) {
     if (t !== 'chat' && grav) pararGravacao(false);
+    if (telaAtual === 'chat' && t !== 'chat') analisarChatPendente(true).catch(function () {});
     telaAtual = t;
     Array.prototype.forEach.call(document.querySelectorAll('.abas button'), function (b) { b.classList.toggle('ativa', b.getAttribute('data-tela') === t); });
     Array.prototype.forEach.call(document.querySelectorAll('.tela'), function (s) { s.classList.toggle('ativa', s.id === 'tela-' + t); });
     $('tituloTela').textContent = TITULOS[t][0]; $('subTitulo').textContent = TITULOS[t][1];
-    $('btnRelatorio').style.visibility = t === 'ajustes' ? 'hidden' : 'visible';
+    var btn = $('btnRelatorio');
+    btn.style.visibility = (t === 'chat' || t === 'ligacao') ? 'visible' : 'hidden';
+    btn.textContent = t === 'chat' ? 'Encerrar' : 'Feedback';
+    if (t === 'inicio') { renderInicio(); prepararAtividade(); }
+    if (t === 'ajustes') renderMemoria();
+    renderFaixaMissao();
   }
+  $('btnRelatorio').onclick = function () { if (telaAtual === 'ligacao') feedbackLigacao(); else encerrarConversa(); };
+  $('modalFechar') && ($('modalFechar').onclick = function () { $('modal').hidden = true; });
 
-  /* ---------------- ajustes ---------------- */
+  /* =========================================================
+     Ajustes
+     ========================================================= */
   var form = $('formAjustes');
   function preencherForm() {
     Object.keys(PADRAO).forEach(function (k) {
-      var el = form.elements[k]; if (!el) return;
-      if (el.type === 'checkbox') el.checked = !!cfg[k]; else el.value = cfg[k];
+      var e = form.elements[k]; if (!e) return;
+      if (e.type === 'checkbox') e.checked = !!cfg[k]; else e.value = cfg[k];
     });
     $('chkInterromper').checked = !!cfg.interromper;
     aplicarVivaVoz();
   }
-  form.addEventListener('change', function () {
+  form.addEventListener('change', function (ev) {
+    var horaAntes = cfg.lembreteHora;
     Object.keys(PADRAO).forEach(function (k) {
-      var el = form.elements[k]; if (!el) return;
-      cfg[k] = el.type === 'checkbox' ? el.checked : (/Key$/.test(k) ? el.value.replace(/\s+/g, '') : el.value.trim());
+      var e = form.elements[k]; if (!e) return;
+      cfg[k] = e.type === 'checkbox' ? e.checked : (k === 'geminiKey' ? e.value.replace(/\s+/g, '') : e.value.trim());
       if (!cfg[k] && typeof PADRAO[k] === 'string' && PADRAO[k] && k !== 'aluno' && k !== 'interesses') cfg[k] = PADRAO[k];
     });
+    cfg.metaConversas = Math.max(1, Math.min(21, parseInt(cfg.metaConversas, 10) || 3));
+    cfg.metaAtividades = Math.max(1, Math.min(7, parseInt(cfg.metaAtividades, 10) || 5));
     guardar('cfg', cfg);
+    if (cfg.lembreteHora !== horaAntes) agendarLembretes();
     if (!historico.length) renderChat();
+    renderInicio();
   });
   function versaoNum(nome) { var m = nome.match(/(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; }
-  function testarGemini(linhas) {
-    if (!cfg.geminiKey) { linhas.push('Google: sem chave'); return Promise.resolve(); }
-    return geminiModelos().then(function (modelos) {
+  $('btnTestar').onclick = function () {
+    var out = $('resultadoTeste');
+    if (!cfg.geminiKey) { out.textContent = 'Cole a chave primeiro.'; return; }
+    out.textContent = 'Testando…';
+    fetch(GEMINI + 'models?pageSize=200&key=' + encodeURIComponent(cfg.geminiKey)).then(lerJson).then(function (j) {
+      var modelos = j.models || [];
       var nomes = function (metodo) {
-        return modelos.filter(function (m) { return (m.supportedGenerationMethods || []).indexOf(metodo) >= 0; })
-          .map(function (m) { return m.name.replace('models/', ''); });
+        return modelos.filter(function (m) { return (m.supportedGenerationMethods || []).indexOf(metodo) >= 0; }).map(function (m) { return m.name.replace('models/', ''); });
       };
       var texto = nomes('generateContent').filter(function (n) { return /flash/i.test(n) && !/tts|image|live|audio|embed|thinking/i.test(n); });
       var vivos = nomes('bidiGenerateContent');
       var msgs = [];
       if (texto.length && texto.indexOf(cfg.modeloTexto) < 0) {
         var lite = texto.filter(function (n) { return /lite/i.test(n) && !/preview|exp/i.test(n); }).sort(function (a, b) { return versaoNum(b) - versaoNum(a); });
-        var novo = lite[0] || texto.filter(function (n) { return /lite/i.test(n); })[0] || texto[0];
-        msgs.push('Modelo do chat trocado para: ' + novo); cfg.modeloTexto = novo;
+        cfg.modeloTexto = lite[0] || texto.filter(function (n) { return /lite/i.test(n); })[0] || texto[0];
+        msgs.push('Modelo do chat trocado para: ' + cfg.modeloTexto);
       }
-      if (vivos.length && vivos.indexOf(cfg.modeloLive) < 0) {
-        msgs.push('Atenção: "' + cfg.modeloLive + '" não aparece entre os modelos de ligação: ' + vivos.join(', '));
-      }
+      if (vivos.length && vivos.indexOf(cfg.modeloLive) < 0) msgs.push('Atenção: "' + cfg.modeloLive + '" não aparece entre os modelos de ligação: ' + vivos.join(', '));
       if (msgs.length) { guardar('cfg', cfg); preencherForm(); }
       return geminiGerar('', [{ role: 'user', parts: [{ text: 'Reply with just: OK' }] }], { maxTokens: 10 }).then(function () {
-        linhas.push('Google: funcionando ✓ (chat: ' + cfg.modeloTexto + ')' + (msgs.length ? '\n' + msgs.join('\n') : ''));
+        out.textContent = 'Funcionando ✓ (chat: ' + cfg.modeloTexto + ')' + (msgs.length ? '\n' + msgs.join('\n') : '');
+        renderInicio();
       });
-    }).catch(function (e) { linhas.push('Google: ' + e.message); });
-  }
-  function testarGroq(linhas) {
-    if (!cfg.groqKey) { linhas.push('Groq: sem chave (opcional)'); return Promise.resolve(); }
-    return groqModelos().then(function (ids) {
-      var chat = ids.filter(function (id) { return !/whisper|guard|orpheus|tts|distil/i.test(id); });
-      var msgs = [];
-      if (chat.indexOf(cfg.modeloChat) < 0) {
-        var pref = ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-20b'];
-        var novo = pref.filter(function (m) { return chat.indexOf(m) >= 0; })[0] || chat[0];
-        if (novo) { cfg.modeloChat = novo; msgs.push('Modelo trocado para: ' + novo); }
-      }
-      var vozes = ids.filter(function (id) { return /whisper/i.test(id); });
-      if (vozes.length && vozes.indexOf(cfg.modeloVoz) < 0) cfg.modeloVoz = vozes[0];
-      if (msgs.length) { guardar('cfg', cfg); preencherForm(); }
-      return groqChat([{ role: 'user', content: 'Reply with just: OK' }], 5).then(function () {
-        linhas.push('Groq: funcionando ✓ (' + cfg.modeloChat + ')' + (msgs.length ? '\n' + msgs.join('\n') : ''));
-      });
-    }).catch(function (e) { linhas.push('Groq: ' + e.message); });
-  }
-  $('btnTestar').onclick = function () {
-    var out = $('resultadoTeste');
-    out.textContent = 'Testando…';
-    var linhas = [];
-    testarGemini(linhas).then(function () { return testarGroq(linhas); }).then(function () { out.textContent = linhas.join('\n'); });
+    }).catch(function (e) { out.textContent = e.message; });
   };
   $('btnLimpar').onclick = function () {
-    historico = []; transcricaoLigacao = [];
-    salvarHistorico();
-    $('chatLig').innerHTML = ''; $('btnFeedbackLig').hidden = true;
-    renderChat();
-    $('btnLimpar').textContent = 'Histórico apagado';
-    setTimeout(function () { $('btnLimpar').textContent = 'Apagar histórico do chat'; }, 2000);
+    abrirModal('Apagar histórico do chat', 'As mensagens do chat somem deste celular. A memória da professora, a sequência e os cartões continuam.', [
+      { texto: 'Cancelar' },
+      { texto: 'Apagar', classe: 'perigo', acao: function () {
+        historico = []; perfil.processadoAte = 0; salvarHistorico(); guardar('perfil', perfil);
+        $('chatLig').innerHTML = ''; $('btnFeedbackLig').hidden = true; renderChat(); avisoToast('Histórico apagado.');
+      } }
+    ]);
+  };
+  $('btnRefazerOb').onclick = abrirOnboarding;
+
+  /* o que a professora sabe (ver e apagar) */
+  function renderMemoria() {
+    var area = $('memoria'); if (!area) return;
+    area.innerHTML = '';
+    var grupos = [
+      ['Erros que se repetem', perfil.erros, function (e) { return '"' + e.errado + '" → "' + e.certo + '"' + (e.n > 1 ? ' (' + e.n + 'x)' : ''); }, 'erros'],
+      ['Palavras aprendidas', perfil.palavras.slice().reverse(), function (w) { return w.en + (w.pt ? ' = ' + w.pt : ''); }, 'palavras'],
+      ['Assuntos conversados', perfil.assuntos, function (a) { return a; }, 'assuntos'],
+      ['Do que você gosta', perfil.gostos, function (g) { return g; }, 'gostos']
+    ];
+    var vazio = true;
+    grupos.forEach(function (gr) {
+      if (!gr[1].length) return;
+      vazio = false;
+      area.appendChild(el('h3', 'mem-titulo', gr[0] + ' (' + gr[1].length + ')'));
+      var ul = el('ul', 'mem-lista');
+      gr[1].slice(0, 30).forEach(function (item) {
+        var li = el('li', null);
+        li.appendChild(el('span', null, gr[2](item)));
+        var x = el('button', 'mem-apagar', '✕'); x.setAttribute('aria-label', 'Apagar');
+        x.onclick = function () {
+          var lista = perfil[gr[3]], k = lista.indexOf(item);
+          if (k >= 0) lista.splice(k, 1);
+          guardar('perfil', perfil); renderMemoria();
+        };
+        li.appendChild(x); ul.appendChild(li);
+      });
+      area.appendChild(ul);
+    });
+    if (vazio) area.appendChild(el('p', 'nota', 'Ainda nada. Depois de cada conversa ou ligação, a ' + (cfg.professor || 'Emma') + ' guarda aqui o que aprendeu sobre você.'));
+    $('btnApagarMemoria').hidden = vazio;
+  }
+  $('btnApagarMemoria').onclick = function () {
+    abrirModal('Apagar o que a professora sabe', 'A professora esquece seus erros, palavras, assuntos e gostos. Os cartões de revisão continuam.', [
+      { texto: 'Cancelar' },
+      { texto: 'Apagar', classe: 'perigo', acao: function () {
+        var p = perfilVazio(); p.processadoAte = historico.length; p.conversas = perfil.conversas; perfil = p;
+        guardar('perfil', perfil); renderMemoria(); avisoToast('Memória apagada.');
+      } }
+    ]);
   };
 
-  /* ---------------- início ---------------- */
+  /* =========================================================
+     Início do app
+     ========================================================= */
   $('versao').textContent = 'v' + VERSAO;
-  Promise.all([ler('cfg'), ler('historico')]).then(function (r) {
+  Promise.all(['cfg', 'historico', 'perfil', 'diario', 'cartoes', 'missoes', 'atividade'].map(ler)).then(function (r) {
     if (r[0]) {
       cfg = Object.assign({}, PADRAO, r[0]);
-      // quem vinha da versão 0.1 usava só a Groq: passa a usar o Gemini, que tem mais folga no plano grátis
-      if (!r[0].provedor) cfg.provedor = 'gemini';
+      // a Groq saiu do app: apaga o que restou dela no celular
+      ['groqKey', 'provedor', 'modeloChat', 'modeloVoz'].forEach(function (k) { delete cfg[k]; });
     }
+    if (!cfg.inicio) cfg.inicio = hoje();
     if (Array.isArray(r[1])) historico = r[1];
+    if (r[2]) perfil = Object.assign(perfilVazio(), r[2]);
+    if (r[3]) diario = r[3];
+    if (Array.isArray(r[4])) cartoes = r[4];
+    if (r[5]) missoes = r[5];
+    if (r[6]) atividade = r[6];
+    guardar('cfg', cfg);
     preencherForm();
     renderChat();
-    var semChave = cfg.provedor === 'groq' ? !cfg.groqKey : !cfg.geminiKey;
-    if (semChave) { mostrarTela('ajustes'); $('tecnico').open = true; } else mostrarTela('chat');
+    renderInicio();
+    renderMemoria();
+    if (!cfg.onboardingFeito) { mostrarTela('inicio'); abrirOnboarding(); }
+    else if (!cfg.geminiKey) { mostrarTela('ajustes'); $('tecnico').open = true; }
+    else mostrarTela('inicio');
+    agendarLembretes();
+    // ao voltar para o app, atualiza o dia (a data pode ter mudado)
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) { renderInicio(); agendarLembretes(); } });
   });
 })();
