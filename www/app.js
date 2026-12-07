@@ -1,9 +1,10 @@
 /* App de Inglês — fase 0 (protótipo do professor de IA)
-   Chat por texto, mensagem de voz, conversa por turnos e ligação ao vivo. */
+   Um chat só (texto, mensagem de voz e conversa mãos livres) e ligação ao vivo.
+   IA: Google Gemini por padrão; Groq como reserva. */
 (function () {
   'use strict';
 
-  var VERSAO = '0.1.3';
+  var VERSAO = '0.2';
   var $ = function (id) { return document.getElementById(id); };
 
   /* ---------------- armazenamento ---------------- */
@@ -26,15 +27,16 @@
   var PADRAO = {
     aluno: '', nivel: 'B1', objetivos: 'conversa e viagem', interesses: '',
     professor: 'Emma', sotaque: 'en-US', velocidade: '0.95', lerRespostas: true,
-    groqKey: '', geminiKey: '',
-    modeloChat: 'llama-3.3-70b-versatile', modeloVoz: 'whisper-large-v3-turbo',
-    modeloLive: 'gemini-3.8-live', vozLive: 'Kore'
+    provedor: 'gemini', geminiKey: '', groqKey: '',
+    modeloTexto: 'gemini-3.5-flash-lite', modeloLive: 'gemini-3.8-live', vozLive: 'Kore',
+    modeloChat: 'openai/gpt-oss-120b', modeloVoz: 'whisper-large-v3-turbo',
+    interromper: false
   };
   var cfg = Object.assign({}, PADRAO);
-  var historico = [];        // chat por texto
-  var historicoVoz = [];     // conversa por turnos
+  var historico = [];          // [{role:'user'|'assistant', content, audio?}]
+  var transcricaoLigacao = []; // falas da última ligação
 
-  /* ---------------- o professor ---------------- */
+  /* ---------------- a professora ---------------- */
   var NIVEIS = {
     A1: 'beginner (CEFR A1)', A2: 'elementary (CEFR A2)', B1: 'intermediate (CEFR B1)',
     B2: 'upper-intermediate (CEFR B2)', C1: 'advanced (CEFR C1)', C2: 'proficient (CEFR C2)'
@@ -52,85 +54,213 @@
       'If the student writes or speaks in Portuguese, help them say it in English and invite them to try.',
       'Use Portuguese only for short explanations when the student is clearly stuck.'
     ];
-    if (modo === 'texto') {
-      p.push('When the student makes a mistake, reply naturally first. Then, on a new last line, write "Correction:" followed by the corrected sentence and a very short reason. Only add it when there is a real mistake, at most one or two per reply. Never use markdown.');
+    if (modo === 'ligacao') {
+      p.push('This is a live phone call. Do not use lists, emojis or formatting. Correct mistakes gently and briefly inside your answer, like "By the way, we say ...", then move on. Speak clearly and at a ' + (Number(cfg.velocidade) < 0.9 ? 'slow' : 'natural') + ' pace. Greet the student briefly and ask what they want to talk about.');
     } else {
-      p.push('This is a spoken conversation. Do not use lists, emojis or formatting. Correct mistakes gently and briefly inside your answer, like "By the way, we say ... ", then move on. Speak clearly and at a ' + (Number(cfg.velocidade) < 0.9 ? 'slow' : 'natural') + ' pace.');
+      p.push('When the student makes a mistake, reply naturally first. Then, on a new last line, write "Correction:" followed by the corrected sentence and a very short reason. Only add it when there is a real mistake, at most one or two per reply. Never use markdown or emojis, because your reply may be read aloud.');
     }
     return p.filter(Boolean).join('\n');
   }
 
-  /* ---------------- IA: Groq ---------------- */
-  function erroAmigavel(status, txt) {
-    if (status === 401 || status === 403) return 'Chave recusada. Confira a chave nos Ajustes.';
-    if (status === 429) return 'O limite gratuito foi atingido por agora. Tente de novo em alguns minutos.';
-    var detalhe = String(txt || '');
-    try { var j = JSON.parse(detalhe); detalhe = (j.error && (j.error.message || j.error.code)) || detalhe; } catch (e) {}
-    detalhe = detalhe.slice(0, 220);
-    if (status === 404) return 'Modelo não encontrado ou sem acesso. Toque em "Testar as chaves" para o app escolher um modelo disponível.\n(' + detalhe + ')';
-    return 'Erro ' + status + ': ' + detalhe;
+  /* ---------------- erros amigáveis ---------------- */
+  function detalheErro(txt) {
+    var d = String(txt || '');
+    try { var j = JSON.parse(d); d = (j.error && (j.error.message || j.error.status || j.error.code)) || d; } catch (e) {}
+    return d.slice(0, 240);
+  }
+  function erroAmigavel(status, txt, provedor) {
+    var d = detalheErro(txt);
+    if (status === 401 || status === 403) return 'Chave recusada (' + provedor + '). Confira em Ajustes > Configuração técnica.';
+    if (status === 413 || (status === 429 && /per minute|TPM|RPM|minute/i.test(d))) return 'Muitas mensagens em pouco tempo para o plano grátis. Espere cerca de 1 minuto e tente de novo.';
+    if (status === 429) return 'O limite gratuito do dia acabou (' + provedor + '). Amanhã ele renova; enquanto isso, dá para trocar de provedor em Ajustes.';
+    if (status === 404) return 'Modelo não encontrado (' + provedor + '). Toque em "Testar as chaves" para o app escolher um disponível.\n(' + d + ')';
+    return 'Erro ' + status + ' (' + provedor + '): ' + d;
   }
   function precisaChave(qual) {
-    if (qual === 'groq' && !cfg.groqKey) throw new Error('Cole a chave da Groq em Ajustes para conversar.');
-    if (qual === 'gemini' && !cfg.geminiKey) throw new Error('Cole a chave do Google AI Studio em Ajustes para ligar.');
+    if (qual === 'gemini' && !cfg.geminiKey) throw new Error('Cole a chave do Google AI Studio em Ajustes > Configuração técnica.');
+    if (qual === 'groq' && !cfg.groqKey) throw new Error('Cole a chave da Groq em Ajustes > Configuração técnica, ou use o Gemini.');
   }
-  function corpoChat(mensagens, maxTokens) {
-    var corpo = { model: cfg.modeloChat, messages: mensagens, temperature: 0.7, max_tokens: maxTokens || 400 };
-    if (/gpt-oss|qwen/i.test(cfg.modeloChat)) { corpo.reasoning_effort = 'low'; corpo.max_tokens = (maxTokens || 400) + 600; }
-    return corpo;
+  function lerJson(r, provedor) {
+    if (!r.ok) return r.text().then(function (t) { throw new Error(erroAmigavel(r.status, t, provedor)); });
+    return r.json();
   }
+
+  /* ---------------- IA: Gemini ---------------- */
+  var GEMINI = 'https://generativelanguage.googleapis.com/v1beta/';
+  function paraGemini(lista) {
+    var out = [];
+    lista.forEach(function (m) {
+      var papel = m.role === 'assistant' ? 'model' : 'user';
+      if (out.length && out[out.length - 1].role === papel) out[out.length - 1].parts[0].text += '\n' + m.content;
+      else out.push({ role: papel, parts: [{ text: m.content }] });
+    });
+    if (out.length && out[0].role === 'model') out.unshift({ role: 'user', parts: [{ text: 'Hi!' }] });
+    return out;
+  }
+  function geminiGerar(sistema, contents, opcoes) {
+    precisaChave('gemini');
+    opcoes = opcoes || {};
+    var corpo = {
+      contents: contents,
+      generationConfig: { temperature: opcoes.temperatura == null ? 0.7 : opcoes.temperatura, maxOutputTokens: opcoes.maxTokens || 600 }
+    };
+    if (sistema) corpo.systemInstruction = { parts: [{ text: sistema }] };
+    if (opcoes.esquema) { corpo.generationConfig.responseMimeType = 'application/json'; corpo.generationConfig.responseSchema = opcoes.esquema; }
+    return fetch(GEMINI + 'models/' + encodeURIComponent(cfg.modeloTexto) + ':generateContent?key=' + encodeURIComponent(cfg.geminiKey), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo)
+    }).then(function (r) { return lerJson(r, 'Gemini'); }).then(function (j) {
+      var c = j.candidates && j.candidates[0];
+      var txt = c && c.content && c.content.parts ? c.content.parts.map(function (p) { return p.text || ''; }).join('').trim() : '';
+      if (!txt) throw new Error('A professora não conseguiu responder agora. Tente de novo.');
+      return txt;
+    });
+  }
+  function geminiModelos() {
+    precisaChave('gemini');
+    return fetch(GEMINI + 'models?pageSize=200&key=' + encodeURIComponent(cfg.geminiKey))
+      .then(function (r) { return lerJson(r, 'Gemini'); })
+      .then(function (j) { return j.models || []; });
+  }
+
+  /* ---------------- IA: Groq (reserva) ---------------- */
   function groqChat(mensagens, maxTokens) {
     precisaChave('groq');
+    var corpo = { model: cfg.modeloChat, messages: mensagens, temperature: 0.7, max_tokens: maxTokens || 300 };
+    if (/gpt-oss|qwen/i.test(cfg.modeloChat)) { corpo.reasoning_effort = 'low'; corpo.max_tokens = (maxTokens || 300) + 300; }
     return fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': 'Bearer ' + cfg.groqKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify(corpoChat(mensagens, maxTokens))
-    }).then(function (r) {
-      if (!r.ok) return r.text().then(function (t) { throw new Error(erroAmigavel(r.status, t)); });
-      return r.json();
-    }).then(function (j) { return (j.choices[0].message.content || '').trim(); });
-  }
-  function groqModelos() {
-    precisaChave('groq');
-    return fetch('https://api.groq.com/openai/v1/models', { headers: { 'Authorization': 'Bearer ' + cfg.groqKey } })
-      .then(function (r) {
-        if (!r.ok) return r.text().then(function (t) { throw new Error(erroAmigavel(r.status, t)); });
-        return r.json();
-      }).then(function (j) {
-        return (j.data || []).filter(function (m) { return m.active !== false; }).map(function (m) { return m.id; });
-      });
+      body: JSON.stringify(corpo)
+    }).then(function (r) { return lerJson(r, 'Groq'); })
+      .then(function (j) { return (j.choices[0].message.content || '').trim(); });
   }
   function groqTranscrever(blob) {
     precisaChave('groq');
     var fd = new FormData();
-    var ext = (blob.type || '').indexOf('mp4') >= 0 ? 'm4a' : (blob.type || '').indexOf('ogg') >= 0 ? 'ogg' : 'webm';
+    var ext = (blob.type || '').indexOf('wav') >= 0 ? 'wav' : (blob.type || '').indexOf('mp4') >= 0 ? 'm4a' : 'webm';
     fd.append('file', blob, 'fala.' + ext);
     fd.append('model', cfg.modeloVoz);
     fd.append('language', 'en');
-    fd.append('response_format', 'json');
     return fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
       method: 'POST', headers: { 'Authorization': 'Bearer ' + cfg.groqKey }, body: fd
-    }).then(function (r) {
-      if (!r.ok) return r.text().then(function (t) { throw new Error(erroAmigavel(r.status, t)); });
-      return r.json();
-    }).then(function (j) { return (j.text || '').trim(); });
+    }).then(function (r) { return lerJson(r, 'Groq'); }).then(function (j) { return (j.text || '').trim(); });
+  }
+  function groqModelos() {
+    precisaChave('groq');
+    return fetch('https://api.groq.com/openai/v1/models', { headers: { 'Authorization': 'Bearer ' + cfg.groqKey } })
+      .then(function (r) { return lerJson(r, 'Groq'); })
+      .then(function (j) { return (j.data || []).filter(function (m) { return m.active !== false; }).map(function (m) { return m.id; }); });
   }
 
-  /* ---------------- voz (fala do professor) ---------------- */
+  /* ---------------- IA: camada única ---------------- */
+  // resposta da professora a um texto
+  function responder(lista) {
+    if (cfg.provedor === 'groq') {
+      return groqChat([{ role: 'system', content: promptProfessor('chat') }].concat(lista.slice(-12)));
+    }
+    return geminiGerar(promptProfessor('chat'), paraGemini(lista.slice(-30)));
+  }
+  // resposta a uma mensagem de voz: devolve { transcricao, resposta }
+  function responderAudio(lista, wav) {
+    if (cfg.provedor === 'groq') {
+      return groqTranscrever(wav).then(function (t) {
+        if (!t) return { transcricao: '', resposta: '' };
+        return responder(lista.concat([{ role: 'user', content: t }])).then(function (r) { return { transcricao: t, resposta: r }; });
+      });
+    }
+    return blobParaBase64(wav).then(function (b64) {
+      var contents = paraGemini(lista.slice(-30));
+      var pedido = { role: 'user', parts: [
+        { inlineData: { mimeType: 'audio/wav', data: b64 } },
+        { text: 'This is a voice message from the student. Transcribe exactly what they said (keep their mistakes; if it was in Portuguese, transcribe it in Portuguese). Then reply as the teacher, following all your instructions, including the "Correction:" line when needed.' }
+      ] };
+      if (contents.length && contents[contents.length - 1].role === 'user') contents.push({ role: 'model', parts: [{ text: 'OK.' }] });
+      contents.push(pedido);
+      return geminiGerar(promptProfessor('chat'), contents, {
+        maxTokens: 800,
+        esquema: { type: 'OBJECT', properties: { transcription: { type: 'STRING' }, reply: { type: 'STRING' } }, required: ['transcription', 'reply'] }
+      }).then(function (txt) {
+        var j = JSON.parse(txt);
+        return { transcricao: (j.transcription || '').trim(), resposta: (j.reply || '').trim() };
+      });
+    });
+  }
+  // análise em português (feedback)
+  function analisar(sistema, texto) {
+    if (cfg.provedor === 'groq') return groqChat([{ role: 'system', content: sistema }, { role: 'user', content: texto }], 700);
+    return geminiGerar(sistema, [{ role: 'user', parts: [{ text: texto }] }], { maxTokens: 1200, temperatura: 0.4 });
+  }
+
+  /* ---------------- áudio: gravação e conversão para WAV ---------------- */
+  function blobParaBase64(blob) {
+    return new Promise(function (ok, falha) {
+      var fr = new FileReader();
+      fr.onload = function () { ok(String(fr.result).split(',')[1]); };
+      fr.onerror = falha;
+      fr.readAsDataURL(blob);
+    });
+  }
+  function paraWav(blob) {
+    // decodifica o que o gravador produziu (webm/opus) e regrava como WAV 16 kHz mono
+    return blob.arrayBuffer().then(function (ab) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      var ctx = new AC();
+      return new Promise(function (ok, falha) { ctx.decodeAudioData(ab, ok, falha); })
+        .then(function (buf) {
+          ctx.close();
+          var taxa = 16000;
+          var off = new OfflineAudioContext(1, Math.max(1, Math.ceil(buf.duration * taxa)), taxa);
+          var src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+          return off.startRendering();
+        }).then(function (render) {
+          var dados = render.getChannelData(0);
+          var bytes = new ArrayBuffer(44 + dados.length * 2), v = new DataView(bytes);
+          var esc = function (o, s) { for (var i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+          esc(0, 'RIFF'); v.setUint32(4, 36 + dados.length * 2, true); esc(8, 'WAVE'); esc(12, 'fmt ');
+          v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+          v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+          esc(36, 'data'); v.setUint32(40, dados.length * 2, true);
+          for (var i = 0; i < dados.length; i++) {
+            var s = Math.max(-1, Math.min(1, dados[i]));
+            v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+          }
+          return { wav: new Blob([bytes], { type: 'audio/wav' }), segundos: render.duration };
+        });
+    });
+  }
+  function pedirMicrofone() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return Promise.reject(new Error('Este aparelho não liberou o microfone para o app.'));
+    }
+    return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      .catch(function () { throw new Error('Permita o uso do microfone para falar com a professora.'); });
+  }
+  function tipoGravacao() {
+    var tipos = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    for (var i = 0; i < tipos.length; i++) {
+      if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(tipos[i])) return tipos[i];
+    }
+    return '';
+  }
+
+  /* ---------------- voz da professora no chat ---------------- */
   var TTS = window.capacitorTextToSpeech && window.capacitorTextToSpeech.TextToSpeech;
+  function dividirCorrecao(texto) {
+    var m = (texto || '').match(/\n?\s*(Correction:[\s\S]*)$/i);
+    if (!m) return { principal: texto || '', correcao: '' };
+    return { principal: texto.slice(0, m.index).trim(), correcao: m[1].trim() };
+  }
   function falar(texto) {
-    texto = parteFalada(texto);
+    texto = dividirCorrecao(texto).principal.replace(/[*_#`]/g, '');
     if (!texto) return Promise.resolve();
     var rate = Number(cfg.velocidade) || 0.95;
     if (isNativo && TTS) {
-      return TTS.speak({ text: texto, lang: cfg.sotaque, rate: rate, pitch: 1.0, volume: 1.0, category: 'playback' })
-        .catch(function () {});
+      return TTS.speak({ text: texto, lang: cfg.sotaque, rate: rate, pitch: 1.0, volume: 1.0, category: 'playback' }).catch(function () {});
     }
     if (!window.speechSynthesis) return Promise.resolve();
     return new Promise(function (ok) {
       var u = new SpeechSynthesisUtterance(texto);
-      u.lang = cfg.sotaque; u.rate = rate;
-      u.onend = ok; u.onerror = ok;
+      u.lang = cfg.sotaque; u.rate = rate; u.onend = ok; u.onerror = ok;
       speechSynthesis.cancel(); speechSynthesis.speak(u);
     });
   }
@@ -138,18 +268,12 @@
     if (isNativo && TTS) TTS.stop().catch(function () {});
     else if (window.speechSynthesis) speechSynthesis.cancel();
   }
-  function dividirCorrecao(texto) {
-    var m = texto.match(/\n?\s*(Correction:[\s\S]*)$/i);
-    if (!m) return { principal: texto, correcao: '' };
-    return { principal: texto.slice(0, m.index).trim(), correcao: m[1].trim() };
-  }
-  function parteFalada(texto) { return dividirCorrecao(texto || '').principal.replace(/[*_#`]/g, ''); }
 
   /* ---------------- UI do chat ---------------- */
   function rolar(el) { el.scrollTop = el.scrollHeight; }
-  function bolha(container, papel, texto) {
+  function bolha(container, papel, texto, extra) {
     var d = document.createElement('div');
-    d.className = 'msg ' + papel;
+    d.className = 'msg ' + papel + (extra ? ' ' + extra : '');
     if (papel === 'prof') {
       var partes = dividirCorrecao(texto);
       d.appendChild(document.createTextNode(partes.principal));
@@ -173,31 +297,51 @@
     var el = $('chat');
     el.innerHTML = '';
     if (!historico.length) {
-      bolha(el, 'sistema', 'Diga oi para ' + (cfg.professor || 'Emma') + ' e escolha qualquer assunto. Pode escrever ou mandar áudio pelo 🎤.');
+      bolha(el, 'sistema', 'Diga oi para ' + (cfg.professor || 'Emma') + ' e escolha qualquer assunto. Escreva, mande áudio pelo 🎤 ou toque em "Conversar falando".');
     }
-    historico.forEach(function (m) { bolha(el, m.role === 'user' ? 'aluno' : 'prof', m.content); });
+    historico.forEach(function (m) { bolha(el, m.role === 'user' ? 'aluno' : 'prof', m.content, m.audio ? 'audio' : ''); });
   }
-  function mensagensParaIA(lista, modo) {
-    return [{ role: 'system', content: promptProfessor(modo) }].concat(lista.slice(-20));
-  }
+  function salvarHistorico() { guardar('historico', historico.slice(-200)); }
 
   var ocupado = false;
+  function registrarResposta(resp, falarAgora) {
+    historico.push({ role: 'assistant', content: resp });
+    salvarHistorico();
+    bolha($('chat'), 'prof', resp);
+    if (falarAgora) return falar(resp);
+    return Promise.resolve();
+  }
   function enviarTexto(texto) {
     texto = (texto || '').trim();
     if (!texto || ocupado) return Promise.resolve();
     ocupado = true;
     historico.push({ role: 'user', content: texto });
     bolha($('chat'), 'aluno', texto);
-    var dig = bolha($('chat'), 'sistema digitando', (cfg.professor || 'Emma') + ' está escrevendo…');
-    return groqChat(mensagensParaIA(historico, 'texto')).then(function (resp) {
+    var dig = bolha($('chat'), 'sistema', (cfg.professor || 'Emma') + ' está escrevendo…', 'digitando');
+    return responder(historico).then(function (resp) {
       dig.remove();
-      historico.push({ role: 'assistant', content: resp });
-      guardar('historico', historico.slice(-200));
-      bolha($('chat'), 'prof', resp);
-      if (cfg.lerRespostas) falar(resp);
+      return registrarResposta(resp, cfg.lerRespostas);
     }).catch(function (e) {
-      dig.remove();
-      historico.pop();
+      dig.remove(); historico.pop();
+      bolha($('chat'), 'erro', e.message);
+    }).then(function () { ocupado = false; });
+  }
+  // usado pelo 🎤 e pelo modo mãos livres; devolve uma promessa que termina depois da fala da professora
+  function enviarAudio(blob, falarAgora) {
+    ocupado = true;
+    var aviso = bolha($('chat'), 'sistema', 'Ouvindo seu áudio…', 'digitando');
+    return paraWav(blob).then(function (r) {
+      if (r.segundos < 0.5) { aviso.remove(); return; }
+      return responderAudio(historico, r.wav).then(function (res) {
+        aviso.remove();
+        if (!res.transcricao) { bolha($('chat'), 'erro', 'Não entendi o áudio. Tente de novo, um pouco mais perto do microfone.'); return; }
+        historico.push({ role: 'user', content: res.transcricao, audio: true });
+        bolha($('chat'), 'aluno', res.transcricao, 'audio');
+        if (!res.resposta) return;
+        return registrarResposta(res.resposta, falarAgora);
+      });
+    }).catch(function (e) {
+      aviso.remove();
       bolha($('chat'), 'erro', e.message);
     }).then(function () { ocupado = false; });
   }
@@ -211,27 +355,11 @@
   function ajustarAltura() { var t = $('entrada'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 120) + 'px'; }
   $('entrada').addEventListener('input', ajustarAltura);
 
-  /* ---------------- microfone ---------------- */
-  function pedirMicrofone() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      return Promise.reject(new Error('Este aparelho não liberou o microfone para o app.'));
-    }
-    return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
-      .catch(function () { throw new Error('Permita o uso do microfone para falar com o professor.'); });
-  }
-  function tipoGravacao() {
-    var tipos = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
-    for (var i = 0; i < tipos.length; i++) {
-      if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(tipos[i])) return tipos[i];
-    }
-    return '';
-  }
-
-  // mensagem de voz no chat: toca para gravar, toca de novo para enviar
+  // 🎤 mensagem de voz: toca para gravar, toca de novo para enviar
   var gravChat = null;
   $('btnMicChat').onclick = function () {
-    if (gravChat) { gravChat.rec.stop(); return; }
-    if (ocupado) return;
+    if (gravChat) { gravChat.stop(); return; }
+    if (ocupado || maos) return;
     pararFala();
     pedirMicrofone().then(function (stream) {
       var tipo = tipoGravacao();
@@ -243,119 +371,90 @@
         gravChat = null;
         $('btnMicChat').classList.remove('ativo'); $('avisoGravando').hidden = true;
         var blob = new Blob(partes, { type: rec.mimeType || 'audio/webm' });
-        if (blob.size < 2000) return;
-        var aviso = bolha($('chat'), 'sistema digitando', 'Transcrevendo seu áudio…');
-        groqTranscrever(blob).then(function (texto) {
-          aviso.remove();
-          if (!texto) { bolha($('chat'), 'erro', 'Não entendi o áudio. Tente de novo, um pouco mais perto do microfone.'); return; }
-          return enviarTexto(texto);
-        }).catch(function (e) { aviso.remove(); bolha($('chat'), 'erro', e.message); });
+        if (blob.size < 1500) return;
+        enviarAudio(blob, cfg.lerRespostas);
       };
       rec.start();
-      gravChat = { rec: rec };
+      gravChat = rec;
       $('btnMicChat').classList.add('ativo'); $('avisoGravando').hidden = false;
     }).catch(function (e) { bolha($('chat'), 'erro', e.message); });
   };
 
-  /* ---------------- conversa por turnos (plano B) ---------------- */
-  var voz = null; // { stream, ctx, analyser, timer, rec, estado }
-  function estadoVoz(txt) { $('estadoVoz').textContent = txt; }
-  function iniciarVoz() {
-    try { precisaChave('groq'); } catch (e) { bolha($('chatVoz'), 'erro', e.message); return; }
+  /* ---------------- modo mãos livres (no mesmo chat) ---------------- */
+  var maos = null;
+  function estadoMaos(t) { $('estadoVoz').textContent = t; }
+  function iniciarMaos() {
+    try { precisaChave(cfg.provedor === 'groq' ? 'groq' : 'gemini'); } catch (e) { bolha($('chat'), 'erro', e.message); return; }
+    if (ocupado) return;
     pararFala();
     pedirMicrofone().then(function (stream) {
       var ctx = new (window.AudioContext || window.webkitAudioContext)();
-      var src = ctx.createMediaStreamSource(stream);
       var an = ctx.createAnalyser(); an.fftSize = 1024;
-      src.connect(an);
-      voz = { stream: stream, ctx: ctx, analyser: an, estado: 'ouvindo', ruido: 0.01, falaDesde: 0, silencioDesde: 0, rec: null, partes: [] };
-      $('btnVoz').textContent = 'Encerrar conversa'; $('btnVoz').classList.add('parar');
-      estadoVoz('Ouvindo… pode falar');
-      if (!historicoVoz.length) bolha($('chatVoz'), 'sistema', 'Comece com um "Hi!" ou diga sobre o que quer conversar.');
+      ctx.createMediaStreamSource(stream).connect(an);
+      maos = { stream: stream, ctx: ctx, analyser: an, estado: 'ouvindo', ruido: 0.01, falaDesde: 0, silencioDesde: 0, rec: null, partes: [] };
+      $('painelMaosLivres').hidden = false; $('btnMaosLivres').hidden = true;
+      $('entrada').disabled = true; $('btnMicChat').disabled = true;
+      estadoMaos('Ouvindo… pode falar');
       var buf = new Float32Array(an.fftSize);
-      voz.timer = setInterval(function () { cicloVoz(buf); }, 50);
-    }).catch(function (e) { bolha($('chatVoz'), 'erro', e.message); });
+      maos.timer = setInterval(function () { cicloMaos(buf); }, 50);
+    }).catch(function (e) { bolha($('chat'), 'erro', e.message); });
   }
-  function rmsAgora(buf) {
-    voz.analyser.getFloatTimeDomainData(buf);
-    var s = 0; for (var i = 0; i < buf.length; i++) s += buf[i] * buf[i];
-    return Math.sqrt(s / buf.length);
-  }
-  function cicloVoz(buf) {
-    if (!voz) return;
+  function cicloMaos(buf) {
+    if (!maos) return;
     var agora = Date.now();
-    var rms = rmsAgora(buf);
+    maos.analyser.getFloatTimeDomainData(buf);
+    var s = 0; for (var i = 0; i < buf.length; i++) s += buf[i] * buf[i];
+    var rms = Math.sqrt(s / buf.length);
     $('nivelMic').style.width = Math.min(100, rms * 600) + '%';
-    if (voz.estado !== 'ouvindo' && voz.estado !== 'gravando') return;
-    var limiar = Math.max(0.02, voz.ruido * 3);
-    if (voz.estado === 'ouvindo') {
+    var limiar = Math.max(0.02, maos.ruido * 3);
+    if (maos.estado === 'ouvindo') {
       if (rms > limiar) {
-        if (!voz.falaDesde) voz.falaDesde = agora;
-        if (agora - voz.falaDesde > 150) comecarGravacaoVoz();
-      } else {
-        voz.falaDesde = 0;
-        voz.ruido = voz.ruido * 0.95 + rms * 0.05;
-      }
-    } else if (voz.estado === 'gravando') {
+        if (!maos.falaDesde) maos.falaDesde = agora;
+        if (agora - maos.falaDesde > 150) gravarTurno();
+      } else { maos.falaDesde = 0; maos.ruido = maos.ruido * 0.95 + rms * 0.05; }
+    } else if (maos.estado === 'gravando') {
       if (rms < limiar) {
-        if (!voz.silencioDesde) voz.silencioDesde = agora;
-        if (agora - voz.silencioDesde > 1300) voz.rec.stop();
-      } else {
-        voz.silencioDesde = 0;
-      }
-      if (agora - voz.inicioGravacao > 30000) voz.rec.stop();
+        if (!maos.silencioDesde) maos.silencioDesde = agora;
+        if (agora - maos.silencioDesde > 1100) maos.rec.stop();
+      } else maos.silencioDesde = 0;
+      if (agora - maos.inicio > 30000) maos.rec.stop();
     }
   }
-  function comecarGravacaoVoz() {
+  function gravarTurno() {
     var tipo = tipoGravacao();
-    var rec = new MediaRecorder(voz.stream, tipo ? { mimeType: tipo } : undefined);
-    voz.partes = []; voz.rec = rec; voz.estado = 'gravando'; voz.silencioDesde = 0; voz.inicioGravacao = Date.now();
-    estadoVoz('Ouvindo você…');
-    rec.ondataavailable = function (e) { if (e.data.size) voz.partes.push(e.data); };
+    var rec = new MediaRecorder(maos.stream, tipo ? { mimeType: tipo } : undefined);
+    maos.partes = []; maos.rec = rec; maos.estado = 'gravando'; maos.silencioDesde = 0; maos.inicio = Date.now();
+    estadoMaos('Ouvindo você…');
+    rec.ondataavailable = function (e) { if (e.data.size) maos.partes.push(e.data); };
     rec.onstop = function () {
-      if (!voz) return;
-      var dur = Date.now() - voz.inicioGravacao;
-      var blob = new Blob(voz.partes, { type: rec.mimeType || 'audio/webm' });
-      voz.falaDesde = 0;
-      if (dur < 700 || blob.size < 2000) { voz.estado = 'ouvindo'; estadoVoz('Ouvindo… pode falar'); return; }
-      processarTurno(blob);
+      if (!maos) return;
+      var dur = Date.now() - maos.inicio;
+      var blob = new Blob(maos.partes, { type: rec.mimeType || 'audio/webm' });
+      maos.falaDesde = 0;
+      if (dur < 700 || blob.size < 1500) { maos.estado = 'ouvindo'; estadoMaos('Ouvindo… pode falar'); return; }
+      maos.estado = 'pensando'; estadoMaos((cfg.professor || 'Emma') + ' está pensando…');
+      enviarAudio(blob, true).then(function () {
+        if (!maos) return;
+        setTimeout(function () { if (maos) { maos.estado = 'ouvindo'; maos.falaDesde = 0; estadoMaos('Ouvindo… pode falar'); } }, 300);
+      });
+      // enquanto a professora pensa e fala, o estado não é "ouvindo": o microfone fica em pausa
     };
     rec.start(250);
   }
-  function processarTurno(blob) {
-    voz.estado = 'pensando'; estadoVoz('Pensando…');
-    groqTranscrever(blob).then(function (texto) {
-      if (!voz) return;
-      if (!texto || texto.length < 2) { voz.estado = 'ouvindo'; estadoVoz('Não entendi. Pode repetir?'); return; }
-      historicoVoz.push({ role: 'user', content: texto });
-      bolha($('chatVoz'), 'aluno', texto);
-      return groqChat(mensagensParaIA(historicoVoz, 'voz'), 250).then(function (resp) {
-        if (!voz) return;
-        historicoVoz.push({ role: 'assistant', content: resp });
-        bolha($('chatVoz'), 'prof', resp);
-        voz.estado = 'falando'; estadoVoz((cfg.professor || 'Emma') + ' está falando…');
-        return falar(resp);
-      });
-    }).catch(function (e) {
-      bolha($('chatVoz'), 'erro', e.message);
-    }).then(function () {
-      if (!voz) return;
-      setTimeout(function () { if (voz) { voz.estado = 'ouvindo'; voz.falaDesde = 0; estadoVoz('Ouvindo… pode falar'); } }, 300);
-    });
-  }
-  function pararVoz() {
-    if (!voz) return;
-    clearInterval(voz.timer);
-    try { if (voz.rec && voz.rec.state !== 'inactive') voz.rec.stop(); } catch (e) {}
-    voz.stream.getTracks().forEach(function (t) { t.stop(); });
-    voz.ctx.close();
-    voz = null;
+  function pararMaos() {
+    if (!maos) return;
+    clearInterval(maos.timer);
+    try { if (maos.rec && maos.rec.state !== 'inactive') maos.rec.stop(); } catch (e) {}
+    maos.stream.getTracks().forEach(function (t) { t.stop(); });
+    maos.ctx.close();
+    maos = null;
     pararFala();
-    $('btnVoz').textContent = 'Começar conversa'; $('btnVoz').classList.remove('parar');
+    $('painelMaosLivres').hidden = true; $('btnMaosLivres').hidden = false;
+    $('entrada').disabled = false; $('btnMicChat').disabled = false;
     $('nivelMic').style.width = '0';
-    estadoVoz('Conversa encerrada');
   }
-  $('btnVoz').onclick = function () { if (voz) pararVoz(); else iniciarVoz(); };
+  $('btnMaosLivres').onclick = iniciarMaos;
+  $('btnPararMaosLivres').onclick = pararMaos;
 
   /* ---------------- ligação ao vivo (Gemini Live) ---------------- */
   var lig = null;
@@ -370,54 +469,63 @@
     for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
     return out;
   }
-  function mensagemSetup(formato) {
-    var instrucao = { parts: [{ text: promptProfessor('voz') + '\nThis is a live phone call. Greet the student briefly and ask what they want to talk about.' }] };
+  // tentativas de configuração, da mais completa para a mais simples
+  function mensagemSetup(tentativa) {
     var fala = { voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.vozLive || 'Kore' } } };
-    var setup = { model: 'models/' + cfg.modeloLive, systemInstruction: instrucao, inputAudioTranscription: {}, outputAudioTranscription: {} };
-    if (formato === 1) {
-      setup.generationConfig = { responseModalities: ['AUDIO'], speechConfig: fala };
-    } else {
-      setup.responseModalities = ['AUDIO'];
-      setup.speechConfig = fala;
-    }
+    var setup = {
+      model: 'models/' + cfg.modeloLive,
+      systemInstruction: { parts: [{ text: promptProfessor('ligacao') }] },
+      inputAudioTranscription: {}, outputAudioTranscription: {}
+    };
+    var vad = { automaticActivityDetection: { disabled: false, startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH', endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH', prefixPaddingMs: 40, silenceDurationMs: 500 } };
+    if (tentativa === 1) { setup.generationConfig = { responseModalities: ['AUDIO'], speechConfig: fala }; setup.realtimeInputConfig = vad; }
+    else if (tentativa === 2) { setup.responseModalities = ['AUDIO']; setup.speechConfig = fala; setup.realtimeInputConfig = vad; }
+    else { setup.generationConfig = { responseModalities: ['AUDIO'], speechConfig: fala }; }
     return { setup: setup };
   }
-  function ligar(formato) {
+  function ligar(tentativa) {
     try { precisaChave('gemini'); } catch (e) { bolha($('chatLig'), 'erro', e.message); return; }
-    formato = formato || 1;
+    tentativa = tentativa || 1;
     pararFala();
     estadoLig('Chamando…');
     $('btnLigar').textContent = 'Desligar'; $('btnLigar').classList.add('parar');
+    if (tentativa === 1) { transcricaoLigacao = []; $('chatLig').innerHTML = ''; $('btnFeedbackLig').hidden = true; }
     var url = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' + encodeURIComponent(cfg.geminiKey);
     var ws = new WebSocket(url);
-    lig = { ws: ws, formato: formato, pronto: false, fontes: [], proximo: 0, bolhaAluno: null, bolhaProf: null, encerrando: false };
-    ws.onopen = function () { ws.send(JSON.stringify(mensagemSetup(formato))); };
+    lig = { ws: ws, tentativa: tentativa, pronto: false, fontes: [], proximo: 0, falaAluno: null, falaProf: null, encerrando: false,
+            falandoAte: 0, vozDesde: 0, silencioDesde: 0, falouNoTurno: false };
+    ws.onopen = function () { ws.send(JSON.stringify(mensagemSetup(tentativa))); };
     ws.onmessage = function (ev) {
       var tratar = function (txt) { try { mensagemLive(JSON.parse(txt)); } catch (e) {} };
       if (typeof ev.data === 'string') tratar(ev.data);
       else if (ev.data && ev.data.text) ev.data.text().then(tratar);
     };
-    ws.onerror = function () {};
     ws.onclose = function (ev) {
       var atual = lig;
       if (!atual || atual.ws !== ws) return;
       var motivo = ev.reason || ('código ' + ev.code);
-      if (!atual.pronto && !atual.encerrando && atual.formato === 1) {
+      if (!atual.pronto && !atual.encerrando && atual.tentativa < 3) {
         limparLigacao(true);
-        ligar(2);   // tenta o outro formato de configuração
+        ligar(atual.tentativa + 1);
         return;
       }
       var foiUsuario = atual.encerrando;
       limparLigacao(false);
       if (!foiUsuario) {
         var dica = /quota|exhaust|429/i.test(motivo) ? 'Limite gratuito da ligação atingido por agora.'
-          : /not found|unsupported|model/i.test(motivo) ? 'O modelo da ligação não aceitou. Confira o nome em Ajustes > Avançado (o botão "Testar as chaves" lista os disponíveis).'
+          : /not found|unsupported|model/i.test(motivo) ? 'O modelo da ligação não aceitou. Confira o nome em Ajustes > Configuração técnica ("Testar as chaves" lista os disponíveis).'
           : /API key|permission|denied/i.test(motivo) ? 'A chave do Google foi recusada. Confira em Ajustes.'
           : '';
         bolha($('chatLig'), 'erro', 'A ligação caiu: ' + motivo + (dica ? '\n' + dica : ''));
       }
     };
   }
+  function anotar(papel, texto) {
+    var ult = transcricaoLigacao[transcricaoLigacao.length - 1];
+    if (ult && ult.role === papel && !ult.fechada) ult.content += texto;
+    else transcricaoLigacao.push({ role: papel, content: texto });
+  }
+  function fecharFalas() { transcricaoLigacao.forEach(function (m) { m.fechada = true; }); }
   function mensagemLive(m) {
     if (!lig) return;
     if (m.setupComplete) {
@@ -426,18 +534,20 @@
       iniciarMicLive().catch(function (e) { bolha($('chatLig'), 'erro', e.message); desligar(); });
       return;
     }
-    if (m.goAway) { bolha($('chatLig'), 'sistema', 'A ligação vai encerrar em instantes (limite da sessão).'); }
+    if (m.goAway) bolha($('chatLig'), 'sistema', 'A ligação vai encerrar em instantes (limite da sessão).');
     var sc = m.serverContent;
     if (!sc) return;
     if (sc.interrupted) pararAudioLive();
     if (sc.inputTranscription && sc.inputTranscription.text) {
-      if (!lig.bolhaAluno) { lig.bolhaAluno = bolha($('chatLig'), 'aluno', ''); lig.bolhaProf = null; }
-      lig.bolhaAluno.textContent += sc.inputTranscription.text;
+      if (!lig.falaAluno) { lig.falaAluno = bolha($('chatLig'), 'aluno', ''); lig.falaProf = null; fecharFalas(); }
+      lig.falaAluno.textContent += sc.inputTranscription.text;
+      anotar('user', sc.inputTranscription.text);
       rolar($('chatLig'));
     }
     if (sc.outputTranscription && sc.outputTranscription.text) {
-      if (!lig.bolhaProf) { lig.bolhaProf = bolha($('chatLig'), 'msg-live prof', ''); lig.bolhaProf.className = 'msg prof'; lig.bolhaAluno = null; }
-      lig.bolhaProf.textContent += sc.outputTranscription.text;
+      if (!lig.falaProf) { lig.falaProf = bolha($('chatLig'), 'aluno', ''); lig.falaProf.className = 'msg prof'; lig.falaAluno = null; fecharFalas(); }
+      lig.falaProf.textContent += sc.outputTranscription.text;
+      anotar('assistant', sc.outputTranscription.text);
       rolar($('chatLig'));
     }
     if (sc.modelTurn && sc.modelTurn.parts) {
@@ -446,7 +556,7 @@
       });
       estadoLig((cfg.professor || 'Emma') + ' falando…');
     }
-    if (sc.turnComplete) { lig.bolhaProf = null; lig.bolhaAluno = null; estadoLig('No ar: pode falar'); }
+    if (sc.turnComplete) { lig.falaProf = null; lig.falaAluno = null; fecharFalas(); estadoLig('No ar: pode falar'); }
   }
   function iniciarMicLive() {
     return pedirMicrofone().then(function (stream) {
@@ -455,7 +565,7 @@
       var ctx;
       try { ctx = new AC({ sampleRate: 16000 }); } catch (e) { ctx = new AC(); }
       var src = ctx.createMediaStreamSource(stream);
-      var proc = ctx.createScriptProcessor(2048, 1, 1);
+      var proc = ctx.createScriptProcessor(1024, 1, 1);
       var mudo = ctx.createGain(); mudo.gain.value = 0;
       var razao = ctx.sampleRate / 16000;
       proc.onaudioprocess = function (e) {
@@ -463,21 +573,36 @@
         var entrada = e.inputBuffer.getChannelData(0);
         var n = Math.floor(entrada.length / razao);
         var pcm = new Int16Array(n), soma = 0;
+        // sem fone, o microfone fica mudo enquanto a professora fala (evita que ela ouça a si mesma)
+        var professoraFalando = lig.ctxOut && lig.ctxOut.currentTime < lig.proximo + 0.25;
+        var mutar = professoraFalando && !cfg.interromper;
         for (var i = 0; i < n; i++) {
-          var v = entrada[Math.floor(i * razao)];
+          var v = mutar ? 0 : entrada[Math.floor(i * razao)];
           soma += v * v;
           v = Math.max(-1, Math.min(1, v));
           pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
         }
-        $('nivelLig').style.width = Math.min(100, Math.sqrt(soma / n) * 600) + '%';
+        var rms = Math.sqrt(soma / Math.max(1, n));
+        $('nivelLig').style.width = Math.min(100, rms * 600) + '%';
         lig.ws.send(JSON.stringify({ realtimeInput: { audio: { data: b64DeBytes(new Uint8Array(pcm.buffer)), mimeType: 'audio/pcm;rate=16000' } } }));
+        // fim de fala detectado também no celular: avisa o servidor para responder sem esperar
+        var agora = Date.now();
+        if (rms > 0.03) { lig.falouNoTurno = true; lig.silencioDesde = 0; }
+        else if (lig.falouNoTurno) {
+          if (!lig.silencioDesde) lig.silencioDesde = agora;
+          if (agora - lig.silencioDesde > 550) {
+            lig.falouNoTurno = false; lig.silencioDesde = 0;
+            lig.ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+            estadoLig((cfg.professor || 'Emma') + ' pensando…');
+          }
+        }
       };
       src.connect(proc); proc.connect(mudo); mudo.connect(ctx.destination);
       lig.micStream = stream; lig.ctxMic = ctx; lig.proc = proc;
     });
   }
   function ctxSaida() {
-    if (!lig.ctxOut) lig.ctxOut = new (window.AudioContext || window.webkitAudioContext)();
+    if (!lig.ctxOut) lig.ctxOut = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     if (lig.ctxOut.state === 'suspended') lig.ctxOut.resume();
     return lig.ctxOut;
   }
@@ -492,11 +617,11 @@
     for (var i = 0; i < amostras.length; i++) canal[i] = amostras[i] / 32768;
     var fonte = ctx.createBufferSource();
     fonte.buffer = buf; fonte.connect(ctx.destination);
-    var inicio = Math.max(ctx.currentTime + 0.02, lig.proximo);
+    var inicio = Math.max(ctx.currentTime, lig.proximo);
     fonte.start(inicio);
     lig.proximo = inicio + buf.duration;
     lig.fontes.push(fonte);
-    fonte.onended = function () { var i = lig ? lig.fontes.indexOf(fonte) : -1; if (i >= 0) lig.fontes.splice(i, 1); };
+    fonte.onended = function () { var k = lig ? lig.fontes.indexOf(fonte) : -1; if (k >= 0) lig.fontes.splice(k, 1); };
   }
   function pararAudioLive() {
     if (!lig) return;
@@ -515,6 +640,8 @@
     if (!silencioso) {
       $('btnLigar').textContent = '📞 Ligar'; $('btnLigar').classList.remove('parar');
       estadoLig('Desligado');
+      var falasAluna = transcricaoLigacao.filter(function (m) { return m.role === 'user'; }).length;
+      $('btnFeedbackLig').hidden = falasAluna < 2;
     }
   }
   function desligar() {
@@ -525,49 +652,51 @@
   }
   $('btnLigar').onclick = function () {
     if (lig) { desligar(); return; }
-    // o áudio de saída precisa nascer de um toque do usuário
     ligar(1);
-    if (lig) ctxSaida();
+    if (lig) ctxSaida(); // o áudio de saída precisa nascer de um toque
   };
+  $('chkInterromper').onchange = function () { cfg.interromper = this.checked; guardar('cfg', cfg); };
 
-  /* ---------------- relatório da conversa ---------------- */
+  /* ---------------- feedback (chat e ligação) ---------------- */
   function abrirModal(titulo, texto) {
     $('modalTitulo').textContent = titulo; $('modalTexto').textContent = texto; $('modal').hidden = false;
   }
   $('modalFechar').onclick = function () { $('modal').hidden = true; };
-  $('btnRelatorio').onclick = function () {
-    var fonte = telaAtual === 'voz' ? historicoVoz : historico;
-    var falas = fonte.slice(-40);
+  var PROMPT_FEEDBACK = 'Você é uma professora de inglês. Analise a conversa e escreva um feedback curto e encorajador em português do Brasil, sem markdown, com estas partes: "Erros e como corrigir" (até 5, com a frase da aluna e a correta), "Palavras e expressões novas" (até 6, com tradução), "Para soar mais natural" (até 3 dicas), "Próxima conversa" (1 sugestão de tema). Se a conversa for uma transcrição automática de voz, ignore pequenos erros de transcrição. Nível da aluna: ';
+  function gerarFeedback(titulo, falas) {
     if (falas.filter(function (m) { return m.role === 'user'; }).length < 2) {
-      abrirModal('Relatório da conversa', 'Converse um pouco mais (pelo menos duas mensagens suas) para gerar o relatório.');
+      abrirModal(titulo, 'Converse um pouco mais (pelo menos duas falas suas) para gerar o feedback.');
       return;
     }
-    abrirModal('Relatório da conversa', 'Preparando…');
-    var transcricao = falas.map(function (m) { return (m.role === 'user' ? 'STUDENT: ' : 'TEACHER: ') + m.content; }).join('\n');
-    groqChat([
-      { role: 'system', content: 'Você é um professor de inglês. Analise a conversa e escreva um relatório curto em português do Brasil, sem markdown, com estas partes: "Erros e como corrigir" (até 5, com a frase da aluna e a correta), "Palavras e expressões novas" (até 6, com tradução), "Para soar mais natural" (até 3 dicas), "Próxima conversa" (1 sugestão de tema). Nível da aluna: ' + cfg.nivel + '.' },
-      { role: 'user', content: transcricao }
-    ], 700).then(function (r) { abrirModal('Relatório da conversa', r); })
-      .catch(function (e) { abrirModal('Relatório da conversa', e.message); });
+    abrirModal(titulo, 'Preparando…');
+    var texto = falas.slice(-40).map(function (m) { return (m.role === 'user' ? 'STUDENT: ' : 'TEACHER: ') + m.content; }).join('\n');
+    analisar(PROMPT_FEEDBACK + cfg.nivel + '.', texto)
+      .then(function (r) { abrirModal(titulo, r); })
+      .catch(function (e) { abrirModal(titulo, e.message); });
+  }
+  $('btnRelatorio').onclick = function () {
+    if (telaAtual === 'ligacao') gerarFeedback('Feedback da ligação', transcricaoLigacao);
+    else gerarFeedback('Feedback da conversa', historico);
   };
+  $('btnFeedbackLig').onclick = function () { gerarFeedback('Feedback da ligação', transcricaoLigacao); };
 
   /* ---------------- abas ---------------- */
   var telaAtual = 'chat';
   var TITULOS = {
-    chat: ['Professor', 'Converse sobre qualquer assunto'],
-    voz: ['Falar', 'Conversa falada por turnos'],
+    chat: ['Professora', 'Escreva, mande áudio ou converse falando'],
     ligacao: ['Ligação', 'Conversa ao vivo'],
-    ajustes: ['Ajustes', 'Aluna, professor e chaves']
+    ajustes: ['Ajustes', 'Aluna, professora e configuração']
   };
   Array.prototype.forEach.call(document.querySelectorAll('.abas button'), function (b) {
     b.onclick = function () { mostrarTela(b.getAttribute('data-tela')); };
   });
   function mostrarTela(t) {
+    if (t !== 'chat' && maos) pararMaos();
     telaAtual = t;
     Array.prototype.forEach.call(document.querySelectorAll('.abas button'), function (b) { b.classList.toggle('ativa', b.getAttribute('data-tela') === t); });
     Array.prototype.forEach.call(document.querySelectorAll('.tela'), function (s) { s.classList.toggle('ativa', s.id === 'tela-' + t); });
     $('tituloTela').textContent = TITULOS[t][0]; $('subTitulo').textContent = TITULOS[t][1];
-    $('btnRelatorio').style.visibility = (t === 'chat' || t === 'voz') ? 'visible' : 'hidden';
+    $('btnRelatorio').style.visibility = t === 'ajustes' ? 'hidden' : 'visible';
   }
 
   /* ---------------- ajustes ---------------- */
@@ -577,6 +706,7 @@
       var el = form.elements[k]; if (!el) return;
       if (el.type === 'checkbox') el.checked = !!cfg[k]; else el.value = cfg[k];
     });
+    $('chkInterromper').checked = !!cfg.interromper;
   }
   form.addEventListener('change', function () {
     Object.keys(PADRAO).forEach(function (k) {
@@ -587,47 +717,59 @@
     guardar('cfg', cfg);
     if (!historico.length) renderChat();
   });
+  function versaoNum(nome) { var m = nome.match(/(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; }
+  function testarGemini(linhas) {
+    if (!cfg.geminiKey) { linhas.push('Google: sem chave'); return Promise.resolve(); }
+    return geminiModelos().then(function (modelos) {
+      var nomes = function (metodo) {
+        return modelos.filter(function (m) { return (m.supportedGenerationMethods || []).indexOf(metodo) >= 0; })
+          .map(function (m) { return m.name.replace('models/', ''); });
+      };
+      var texto = nomes('generateContent').filter(function (n) { return /flash/i.test(n) && !/tts|image|live|audio|embed|thinking/i.test(n); });
+      var vivos = nomes('bidiGenerateContent');
+      var msgs = [];
+      if (texto.length && texto.indexOf(cfg.modeloTexto) < 0) {
+        var lite = texto.filter(function (n) { return /lite/i.test(n) && !/preview|exp/i.test(n); }).sort(function (a, b) { return versaoNum(b) - versaoNum(a); });
+        var novo = lite[0] || texto.filter(function (n) { return /lite/i.test(n); })[0] || texto[0];
+        msgs.push('Modelo do chat trocado para: ' + novo); cfg.modeloTexto = novo;
+      }
+      if (vivos.length && vivos.indexOf(cfg.modeloLive) < 0) {
+        msgs.push('Atenção: "' + cfg.modeloLive + '" não aparece entre os modelos de ligação: ' + vivos.join(', '));
+      }
+      if (msgs.length) { guardar('cfg', cfg); preencherForm(); }
+      return geminiGerar('', [{ role: 'user', parts: [{ text: 'Reply with just: OK' }] }], { maxTokens: 10 }).then(function () {
+        linhas.push('Google: funcionando ✓ (chat: ' + cfg.modeloTexto + ')' + (msgs.length ? '\n' + msgs.join('\n') : ''));
+      });
+    }).catch(function (e) { linhas.push('Google: ' + e.message); });
+  }
+  function testarGroq(linhas) {
+    if (!cfg.groqKey) { linhas.push('Groq: sem chave (opcional)'); return Promise.resolve(); }
+    return groqModelos().then(function (ids) {
+      var chat = ids.filter(function (id) { return !/whisper|guard|orpheus|tts|distil/i.test(id); });
+      var msgs = [];
+      if (chat.indexOf(cfg.modeloChat) < 0) {
+        var pref = ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-20b'];
+        var novo = pref.filter(function (m) { return chat.indexOf(m) >= 0; })[0] || chat[0];
+        if (novo) { cfg.modeloChat = novo; msgs.push('Modelo trocado para: ' + novo); }
+      }
+      var vozes = ids.filter(function (id) { return /whisper/i.test(id); });
+      if (vozes.length && vozes.indexOf(cfg.modeloVoz) < 0) cfg.modeloVoz = vozes[0];
+      if (msgs.length) { guardar('cfg', cfg); preencherForm(); }
+      return groqChat([{ role: 'user', content: 'Reply with just: OK' }], 5).then(function () {
+        linhas.push('Groq: funcionando ✓ (' + cfg.modeloChat + ')' + (msgs.length ? '\n' + msgs.join('\n') : ''));
+      });
+    }).catch(function (e) { linhas.push('Groq: ' + e.message); });
+  }
   $('btnTestar').onclick = function () {
     var out = $('resultadoTeste');
     out.textContent = 'Testando…';
     var linhas = [];
-    var t1 = cfg.groqKey ? groqModelos().then(function (ids) {
-        var msgs = [];
-        var chat = ids.filter(function (id) { return !/whisper|guard|orpheus|tts|distil/i.test(id); });
-        var preferidos = ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant', 'openai/gpt-oss-20b'];
-        if (chat.indexOf(cfg.modeloChat) < 0) {
-          var novo = preferidos.filter(function (m) { return chat.indexOf(m) >= 0; })[0] || chat[0];
-          if (novo) { msgs.push('Modelo do chat trocado para: ' + novo); cfg.modeloChat = novo; }
-        }
-        var vozes = ids.filter(function (id) { return /whisper/i.test(id); });
-        if (vozes.length && vozes.indexOf(cfg.modeloVoz) < 0) {
-          cfg.modeloVoz = vozes.indexOf('whisper-large-v3') >= 0 ? 'whisper-large-v3' : vozes[0];
-          msgs.push('Modelo de transcrição trocado para: ' + cfg.modeloVoz);
-        }
-        if (!vozes.length) msgs.push('Atenção: nenhum modelo de transcrição (Whisper) liberado nesta conta.');
-        if (msgs.length) { guardar('cfg', cfg); preencherForm(); }
-        return groqChat([{ role: 'user', content: 'Reply with just: OK' }], 5).then(function () {
-          linhas.push('Groq: funcionando ✓ (' + cfg.modeloChat + ')' + (msgs.length ? '\n' + msgs.join('\n') : ''));
-        });
-      }).catch(function (e) { linhas.push('Groq: ' + e.message); }) : Promise.resolve(linhas.push('Groq: sem chave'));
-    var t2 = cfg.geminiKey ? fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=' + encodeURIComponent(cfg.geminiKey))
-      .then(function (r) {
-        if (!r.ok) return r.text().then(function (t) { throw new Error(erroAmigavel(r.status, t)); });
-        return r.json();
-      }).then(function (j) {
-        var nomes = (j.models || []).filter(function (m) {
-          return (m.supportedGenerationMethods || []).indexOf('bidiGenerateContent') >= 0;
-        }).map(function (m) { return m.name.replace('models/', ''); });
-        var temAtual = nomes.indexOf(cfg.modeloLive) >= 0;
-        linhas.push('Google: funcionando ✓' + (nomes.length ? '\nModelos de ligação disponíveis: ' + nomes.join(', ') : '') +
-          (nomes.length && !temAtual ? '\nAtenção: "' + cfg.modeloLive + '" não está na lista. Copie um dos nomes acima em Avançado.' : ''));
-      }).catch(function (e) { linhas.push('Google: ' + e.message); }) : Promise.resolve(linhas.push('Google: sem chave'));
-    Promise.all([t1, t2]).then(function () { out.textContent = linhas.join('\n'); });
+    testarGemini(linhas).then(function () { return testarGroq(linhas); }).then(function () { out.textContent = linhas.join('\n'); });
   };
   $('btnLimpar').onclick = function () {
-    historico = []; historicoVoz = [];
-    guardar('historico', []);
-    $('chatVoz').innerHTML = ''; $('chatLig').innerHTML = '';
+    historico = []; transcricaoLigacao = [];
+    salvarHistorico();
+    $('chatLig').innerHTML = ''; $('btnFeedbackLig').hidden = true;
     renderChat();
     $('btnLimpar').textContent = 'Histórico apagado';
     setTimeout(function () { $('btnLimpar').textContent = 'Apagar histórico do chat'; }, 2000);
@@ -636,10 +778,15 @@
   /* ---------------- início ---------------- */
   $('versao').textContent = 'v' + VERSAO;
   Promise.all([ler('cfg'), ler('historico')]).then(function (r) {
-    if (r[0]) cfg = Object.assign({}, PADRAO, r[0]);
+    if (r[0]) {
+      cfg = Object.assign({}, PADRAO, r[0]);
+      // quem vinha da versão 0.1 usava só a Groq: passa a usar o Gemini, que tem mais folga no plano grátis
+      if (!r[0].provedor) cfg.provedor = 'gemini';
+    }
     if (Array.isArray(r[1])) historico = r[1];
     preencherForm();
     renderChat();
-    mostrarTela(cfg.groqKey ? 'chat' : 'ajustes');
+    var semChave = cfg.provedor === 'groq' ? !cfg.groqKey : !cfg.geminiKey;
+    if (semChave) { mostrarTela('ajustes'); $('tecnico').open = true; } else mostrarTela('chat');
   });
 })();
