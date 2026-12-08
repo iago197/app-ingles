@@ -40,21 +40,29 @@ jobs:
           fi
           echo "$KEYSTORE_B64" | base64 -d > android/app/appingles.jks
 
+      - name: Ler a versão do app
+        id: versao
+        run: echo "nome=$(grep -oP "var VERSAO = '\K[^']+" www/app.js)" >> "$GITHUB_OUTPUT"
+
       - name: Montar APK
         env:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
           VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ steps.versao.outputs.nome }}
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk ../AppIngles.apk
+          cp ../AppIngles.apk ../Lero.apk
 
       - name: Publicar versão
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v0.1.${{ github.run_number }}
-          name: Versão 0.1.${{ github.run_number }}
-          body: "Instale pelo link fixo: https://github.com/${{ github.repository }}/releases/latest/download/AppIngles.apk"
-          files: AppIngles.apk
+          tag_name: v${{ steps.versao.outputs.nome }}-b${{ github.run_number }}
+          name: Lero ${{ steps.versao.outputs.nome }} (build ${{ github.run_number }})
+          body: "Instale pelo link fixo: https://github.com/${{ github.repository }}/releases/latest/download/Lero.apk"
+          files: |
+            Lero.apk
+            AppIngles.apk
           make_latest: true

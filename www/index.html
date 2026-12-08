@@ -3,14 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#1f6f78">
-  <title>App de Inglês</title>
+  <meta name="theme-color" content="#FAFAF7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111827" media="(prefers-color-scheme: dark)">
+  <title>Lero</title>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
   <header class="topo">
     <div class="marca">
-      <span class="bolinha">Hi</span>
+      <svg class="bolinha" viewBox="0 0 120 120" aria-label="Lero"><rect width="120" height="120" rx="26" fill="#121212"/><path d="M38 26v62h44" stroke="#FFFFFF" stroke-width="15" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="80" cy="40" r="17" fill="var(--cor)"/><path d="M70 52l-6 12 14-8z" fill="var(--cor)"/></svg>
       <div>
         <strong id="tituloTela">Início</strong>
         <small id="subTitulo">Seu inglês de hoje</small>
@@ -178,6 +179,13 @@
             <option value="1.1">Rápida</option>
           </select>
         </label>
+        <label>Tamanho do texto
+          <select name="tamanhoTexto">
+            <option value="1">Normal</option>
+            <option value="1.12">Grande</option>
+            <option value="1.25">Muito grande</option>
+          </select>
+        </label>
         <label class="linha"><input type="checkbox" name="lerRespostas"> Ler em voz alta as respostas do chat</label>
         <label class="linha"><input type="checkbox" name="narrarAuto"> Ler os slides das aulas sozinho (dá para parar no botão)</label>
 
@@ -212,11 +220,11 @@
   </main>
 
   <nav class="abas">
-    <button data-tela="inicio" class="ativa"><span>🏠</span>Início</button>
-    <button data-tela="aulas"><span>📚</span>Aulas</button>
-    <button data-tela="chat"><span>💬</span>Conversar</button>
-    <button data-tela="ligacao"><span>📞</span>Ligação</button>
-    <button data-tela="ajustes"><span>⚙️</span>Ajustes</button>
+    <button data-tela="inicio" class="ativa"><span class="aba-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg></span>Início</button>
+    <button data-tela="aulas"><span class="aba-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5"/><path d="M8 7h7"/></svg></span>Aulas</button>
+    <button data-tela="chat"><span class="aba-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span>Conversar</button>
+    <button data-tela="ligacao"><span class="aba-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg></span>Ligação</button>
+    <button data-tela="ajustes"><span class="aba-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span>Ajustes</button>
   </nav>
 
   <!-- missão -->
@@ -254,7 +262,7 @@
       <div class="ob-passo">
         <div class="ob-emoji">🧑‍🏫</div>
         <h2>Primeiro, escolha quem vai te ensinar</h2>
-        <p>Você dá o nome. Dá para mudar depois em Ajustes.</p>
+        <p>Bem-vinda ao Lero! Você dá o nome de quem vai te ensinar. Dá para mudar depois em Ajustes.</p>
         <div class="ob-chips">
           <button type="button" class="ob-chip ob-genero sel" data-g="f">Professora</button>
           <button type="button" class="ob-chip ob-genero" data-g="m">Professor</button>

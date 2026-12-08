@@ -1,11 +1,11 @@
-/* App de Inglês — fase 1 (v0.5: aulas em módulos, provas, quiz)
+/* Lero — app de inglês com professora de IA
    Início (check-in, sequência, metas, atividade diária, missões), chat (texto e áudio),
    ligação ao vivo com viva-voz, memória da professora, lembretes e backup.
    IA: Google Gemini (chat, áudio e análises) e Gemini Live (ligação). */
 (function () {
   'use strict';
 
-  var VERSAO = '0.6.1';
+  var VERSAO = '0.7';
   var $ = function (id) { return document.getElementById(id); };
   var C = window.CONTEUDO;
 
@@ -51,7 +51,7 @@
      ========================================================= */
   var PADRAO = {
     aluno: '', nivel: 'B1', objetivos: 'conversa e viagem', interesses: '',
-    professor: '', generoProf: 'f', profDefinido: false, narrarAuto: false, sotaque: 'en-US', velocidade: '0.95', lerRespostas: true,
+    professor: '', generoProf: 'f', profDefinido: false, narrarAuto: false, tamanhoTexto: '1', sotaque: 'en-US', velocidade: '0.95', lerRespostas: true,
     geminiKey: '', modeloTexto: 'gemini-3.5-flash-lite', modeloLive: 'gemini-3.8-live', vozLive: 'Kore',
     interromper: false, vivaVoz: true,
     lembreteHora: '19:00', metaConversas: 3, metaAtividades: 5,
@@ -394,6 +394,16 @@
       u.lang = lang; u.rate = rate; u.onend = ok; u.onerror = ok;
       speechSynthesis.cancel(); speechSynthesis.speak(u);
     });
+  }
+  // cor primária do tema atual (cereja no claro, tangerina no escuro) para a animação da ligação
+  var _corMarca = null;
+  function corMarcaRgb() {
+    if (!_corMarca) {
+      var h = getComputedStyle(document.documentElement).getPropertyValue('--cor').trim().replace('#', '');
+      _corMarca = h.length === 6 ? [0, 2, 4].map(function (i) { return parseInt(h.substr(i, 2), 16); }).join(',') : '215,38,61';
+      if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { _corMarca = null; });
+    }
+    return _corMarca;
   }
   function pararFala() {
     if (isNativo && TTS) TTS.stop().catch(function () {});
@@ -1034,7 +1044,7 @@
     var aluna = Math.min(1, (lig.nivelMic || 0) * 8);
     lig.alunaSuave = (lig.alunaSuave || 0) * 0.8 + aluna * 0.2;
     var v = lig.vozSuave, a = lig.alunaSuave;
-    var cor = v >= a ? '34,211,238' : '167,139,250';
+    var cor = v >= a ? '34,211,238' : corMarcaRgb();
     var forca = Math.max(v, a);
     var r0 = 34 + forca * 26;
     var grad = g.createRadialGradient(c, c, 0, c, c, r0 * 1.8);
@@ -1333,7 +1343,7 @@
     var marcar = function () { cfg.ultimoBackup = hoje(); guardar('cfg', cfg); renderInicio(); };
     if (isNativo && FS && Share) {
       FS.writeFile({ path: nome, data: json, directory: 'CACHE', encoding: 'utf8' })
-        .then(function (r) { return Share.share({ title: 'Backup do app de inglês', files: [r.uri] }); })
+        .then(function (r) { return Share.share({ title: 'Backup do Lero', files: [r.uri] }); })
         .then(marcar)
         .catch(function (e) { if (!/cancel/i.test(String(e && e.message))) avisoToast('Não foi possível exportar: ' + (e && e.message)); });
       return;
@@ -1348,7 +1358,7 @@
     fr.onload = function () {
       var d;
       try { d = JSON.parse(fr.result); } catch (e) { avisoToast('Arquivo inválido.'); return; }
-      if (!d || d.app !== 'app-ingles') { avisoToast('Este arquivo não é um backup do app de inglês.'); return; }
+      if (!d || d.app !== 'app-ingles') { avisoToast('Este arquivo não é um backup do Lero.'); return; }
       abrirModal('Restaurar backup', 'Isso substitui o histórico, a memória, a sequência, as aulas e os cartões deste celular pelos do backup de ' +
         new Date(d.data).toLocaleDateString('pt-BR') + '. A chave do Google deste celular continua.', [
         { texto: 'Cancelar' },
@@ -1465,6 +1475,8 @@
   Array.prototype.forEach.call(document.querySelectorAll('.abas button'), function (b) {
     b.onclick = function () { mostrarTela(b.getAttribute('data-tela')); };
   });
+  // tamanho do texto escolhido em Ajustes (aumenta a tela inteira por igual)
+  function aplicarTamanhoTexto() { document.body.style.zoom = String(Number(cfg.tamanhoTexto) || 1); }
   var historicoTelas = [];
   function mostrarTela(t, voltando) {
     if (!voltando && t !== telaAtual) { historicoTelas.push(telaAtual); if (historicoTelas.length > 20) historicoTelas.shift(); }
@@ -1541,6 +1553,7 @@
     if (ev && ev.target && ev.target.name === 'professor') cfg.profDefinido = true;
     if (ev && ev.target && ev.target.name === 'nivel') AU.nivelReset();
     guardar('cfg', cfg);
+    aplicarTamanhoTexto();
     if (cfg.lembreteHora !== horaAntes) agendarLembretes();
     if (!historico.length) renderChat();
     renderInicio();
@@ -1643,7 +1656,7 @@
     if (r[5]) missoes = r[5];
     if (r[6]) atividade = r[6];
     guardar('cfg', cfg);
-    preencherForm();
+    preencherForm(); aplicarTamanhoTexto();
     renderChat();
     renderInicio();
     renderMemoria();
