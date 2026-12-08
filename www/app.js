@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSAO = '0.8.1';
+  var VERSAO = '0.9';
   var $ = function (id) { return document.getElementById(id); };
   var C = window.CONTEUDO;
 
@@ -1031,7 +1031,7 @@
   };
   $('btnNivelNao').onclick = function () { perfil.nivelSugerido = ''; perfil.conversasDesdeNivel = 0; guardar('perfil', perfil); renderInicio(); };
   $('btnBackupAviso').onclick = exportarBackup;
-  $('btnChaveAviso').onclick = function () { mostrarTela('ajustes'); $('tecnico').open = true; };
+  $('btnChaveAviso').onclick = function () { mostrarTela('ajustes'); abrirGrupoAjustes('tecnico'); };
 
   /* =========================================================
      Ligação ao vivo (Gemini Live) com viva-voz
@@ -1491,7 +1491,7 @@
     $('onboarding').hidden = true;
     pedirPermissaoLembretes().then(agendarLembretes);
     renderInicio(); renderChat();
-    if (!cfg.geminiKey) { mostrarTela('ajustes'); $('tecnico').open = true; avisoToast('Falta só a chave do Google para conversar.'); }
+    if (!cfg.geminiKey) { mostrarTela('ajustes'); abrirGrupoAjustes('tecnico'); avisoToast('Falta só a chave do Google para conversar.'); }
     else mostrarTela('inicio');
   };
 
@@ -1504,7 +1504,7 @@
     aulas: ['Aulas', 'Módulos, exercícios e provas'],
     chat: ['Professora', 'Escreva ou mande áudio pelo 🎤'],
     ligacao: ['Ligação', 'Conversa ao vivo'],
-    ajustes: ['Ajustes', 'Aluna, professora e configuração']
+    ajustes: ['Ajustes', 'Aluna, professora e app']
   };
   Array.prototype.forEach.call(document.querySelectorAll('.abas button'), function (b) {
     b.onclick = function () { mostrarTela(b.getAttribute('data-tela')); };
@@ -1518,6 +1518,7 @@
     document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
     var m = document.getElementById('corTema'); if (m) m.setAttribute('content', escuro ? '#111827' : '#FAFAF7');
     _corMarca = null;
+    if (document.getElementById('btnTema')) renderBotaoTema();
   }
   if (mqEscuro && mqEscuro.addEventListener) mqEscuro.addEventListener('change', aplicarTema);
   var historicoTelas = [];
@@ -1537,7 +1538,7 @@
     btn.textContent = t === 'chat' ? 'Encerrar' : 'Feedback';
     $('btnSom').hidden = t !== 'chat'; renderBotaoSom();
     if (t === 'inicio') { renderInicio(); prepararAtividade(); }
-    if (t === 'ajustes') renderMemoria();
+    if (t === 'ajustes') { renderMemoria(); abrirGrupoAjustes(null); }
     if (t === 'aulas') AU.render();
     renderFaixaMissao();
   }
@@ -1558,6 +1559,7 @@
           { texto: 'Continuar' }, { texto: 'Encerrar', classe: 'grande', acao: desligar }]);
         return;
       }
+      if (telaAtual === 'ajustes' && grupoAjustes) { abrirGrupoAjustes(null); return; }
       if (telaAtual !== 'inicio') { mostrarTela(historicoTelas.pop() || 'inicio', true); return; }
     }
     confirmandoSaida = true;
@@ -1599,6 +1601,8 @@
     if (ev && ev.target && ev.target.name === 'nivel') AU.nivelReset();
     guardar('cfg', cfg);
     aplicarTamanhoTexto();
+    renderMemoria();
+    if (telaAtual === 'ajustes' && grupoAjustes === 'professor') abrirGrupoAjustes('professor');
     if (cfg.lembreteHora !== horaAntes) agendarLembretes();
     if (!historico.length) renderChat();
     renderInicio();
@@ -1641,25 +1645,17 @@
   $('btnRefazerOb').onclick = abrirOnboarding;
 
   /* o que a professora sabe (ver e apagar) */
-  function renderMemoria() {
-    var area = $('memoria'); if (!area) return;
-    area.innerHTML = '';
-    var grupos = [
-      ['Erros que se repetem', perfil.erros, function (e) { return '"' + e.errado + '" → "' + e.certo + '"' + (e.n > 1 ? ' (' + e.n + 'x)' : ''); }, 'erros'],
-      ['Palavras aprendidas', perfil.palavras.slice().reverse(), function (w) { return w.en + (w.pt ? ' = ' + w.pt : ''); }, 'palavras'],
-      ['Assuntos conversados', perfil.assuntos, function (a) { return a; }, 'assuntos'],
-      ['Do que você gosta', perfil.gostos, function (g) { return g; }, 'gostos']
-    ];
+  function listaApagavel(area, grupos) {
     var vazio = true;
     grupos.forEach(function (gr) {
       if (!gr[1].length) return;
       vazio = false;
       area.appendChild(el('h3', 'mem-titulo', gr[0] + ' (' + gr[1].length + ')'));
       var ul = el('ul', 'mem-lista');
-      gr[1].slice(0, 30).forEach(function (item) {
+      gr[1].slice(0, gr[4] || 40).forEach(function (item) {
         var li = el('li', null);
         li.appendChild(el('span', null, gr[2](item)));
-        var x = el('button', 'mem-apagar', '✕'); x.setAttribute('aria-label', 'Apagar');
+        var x = el('button', 'mem-apagar', '✕'); x.type = 'button'; x.setAttribute('aria-label', 'Apagar');
         x.onclick = function () {
           var lista = perfil[gr[3]], k = lista.indexOf(item);
           if (k >= 0) lista.splice(k, 1);
@@ -1669,9 +1665,70 @@
       });
       area.appendChild(ul);
     });
-    if (vazio) area.appendChild(el('p', 'nota', 'Ainda nada. Depois de cada conversa ou ligação, ' + aProf() + ' guarda aqui o que aprendeu sobre você.'));
-    $('btnApagarMemoria').hidden = vazio;
+    return vazio;
   }
+  function renderMemoria() {
+    var area = $('memoria'); if (!area) return;
+    // o que a professora lembra da aluna (gostos e assuntos preferidos)
+    area.innerHTML = '';
+    var vazio = listaApagavel(area, [['Do que você gosta', perfil.gostos, function (g) { return g; }, 'gostos']]);
+    if (vazio) area.appendChild(el('p', 'nota', 'Ainda nada. Depois de cada conversa ou ligação, ' + aProf() + ' guarda aqui o que descobriu sobre você.'));
+    // aprendizado: erros, palavras e temas
+    var ap = $('aprendizado'); ap.innerHTML = '';
+    var vazioAp = listaApagavel(ap, [
+      ['Erros que se repetem', perfil.erros.slice().sort(function (x, y) { return y.n - x.n; }), function (e) { return '"' + e.errado + '" → "' + e.certo + '"' + (e.n > 1 ? ' (' + e.n + 'x)' : ''); }, 'erros'],
+      ['Palavras aprendidas', perfil.palavras.slice().reverse(), function (w) { return w.en + (w.pt ? ' = ' + w.pt : ''); }, 'palavras', 60],
+      ['Temas já conversados', perfil.assuntos.slice().reverse(), function (a) { return a; }, 'assuntos']
+    ]);
+    if (vazioAp) ap.appendChild(el('p', 'nota', 'Ainda nada. Converse com ' + aProf() + ' e encerre a conversa para ver aqui o que você aprendeu.'));
+    $('btnApagarMemoria').hidden = vazio && vazioAp;
+    $('btnApagarMemoria').textContent = 'Apagar tudo o que ' + aProf() + ' sabe (gostos, erros, palavras e temas)';
+    // resumos no menu
+    $('ajResumoAluno').textContent = [cfg.aluno || 'Sem nome', 'nível ' + cfg.nivel, cfg.objetivos].filter(Boolean).join(' · ');
+    $('ajTituloProf').textContent = tituloProf();
+    var pl = function (n, um, varios) { return n + ' ' + (n === 1 ? um : varios); };
+    $('ajResumoAprend').textContent = pl(perfil.palavras.length, 'palavra', 'palavras') + ', ' + pl(perfil.erros.length, 'erro anotado', 'erros anotados') + ', ' + pl(perfil.assuntos.length, 'tema', 'temas');
+    Array.prototype.forEach.call(document.querySelectorAll('.nome-prof-a'), function (x) { x.textContent = aProf(); });
+  }
+  // Ajustes: menu principal e telas de cada grupo
+  var grupoAjustes = null;
+  function tituloProf() { return (ehProfessor() ? 'Professor' : 'Professora') + (cfg.professor ? ' ' + cfg.professor : ''); }
+  var NOMES_GRUPOS = { aluno: 'Aluna', professor: 'Professora', aprendizado: 'Aprendizado', rotina: 'Rotina e metas', app: 'Aparência e app', backup: 'Backup', tecnico: 'Configuração técnica' };
+  function abrirGrupoAjustes(g) {
+    grupoAjustes = g;
+    $('ajustesMenu').hidden = !!g;
+    Array.prototype.forEach.call(document.querySelectorAll('.ajustes-grupo'), function (d) { d.hidden = d.getAttribute('data-grupo') !== g; });
+    if (telaAtual === 'ajustes') {
+      var nome = g === 'professor' ? tituloProf() : NOMES_GRUPOS[g];
+      $('tituloTela').textContent = g ? nome : 'Ajustes';
+      $('subTitulo').textContent = g ? 'Ajustes' : TITULOS.ajustes[1];
+    }
+    $('formAjustes').scrollTop = 0;
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.ajuste-item'), function (b) {
+    b.onclick = function () { renderMemoria(); abrirGrupoAjustes(b.getAttribute('data-grupo')); };
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.ajustes-grupo'), function (d) {
+    var v = el('button', 'voltar-ajustes', '‹ Ajustes'); v.type = 'button';
+    v.onclick = function () { abrirGrupoAjustes(null); };
+    d.insertBefore(v, d.firstChild);
+  });
+  $('btnOuvirVoz').onclick = function () {
+    pararFala();
+    falar('Hi' + (cfg.aluno ? ' ' + cfg.aluno.split(' ')[0] : '') + '! I am ' + (cfg.professor || 'your teacher') + '. Let us practice English together!');
+  };
+  // botão de tema no topo: alterna entre claro e escuro
+  function renderBotaoTema() {
+    var escuro = document.documentElement.getAttribute('data-tema') === 'escuro';
+    $('btnTema').textContent = escuro ? '☀️' : '🌙';
+    $('btnTema').setAttribute('aria-label', escuro ? 'Mudar para o tema claro' : 'Mudar para o tema escuro');
+  }
+  $('btnTema').onclick = function () {
+    cfg.tema = document.documentElement.getAttribute('data-tema') === 'escuro' ? 'claro' : 'escuro';
+    guardar('cfg', cfg); aplicarTema(); preencherForm();
+    avisoToast(cfg.tema === 'escuro' ? 'Tema escuro' : 'Tema claro');
+  };
+
   $('btnApagarMemoria').onclick = function () {
     abrirModal('Apagar o que a professora sabe', 'A professora esquece seus erros, palavras, assuntos e gostos. Os cartões de revisão continuam.', [
       { texto: 'Cancelar' },
@@ -1706,7 +1763,7 @@
     renderInicio();
     renderMemoria();
     if (!cfg.onboardingFeito) { mostrarTela('inicio'); abrirOnboarding(); }
-    else if (!cfg.geminiKey) { mostrarTela('ajustes'); $('tecnico').open = true; }
+    else if (!cfg.geminiKey) { mostrarTela('ajustes'); abrirGrupoAjustes('tecnico'); }
     else mostrarTela('inicio');
     // quem instalou antes da v0.5 tinha a professora "Emma" fixa: pergunta o nome uma vez
     if (cfg.onboardingFeito && !cfg.profDefinido) pedirNomeProf();

@@ -27,6 +27,7 @@
     </div>
     <div class="topo-acoes">
       <button class="icone" id="btnSom" hidden aria-label="Voz das respostas">🔊</button>
+      <button class="icone" id="btnTema" aria-label="Trocar tema">🌙</button>
       <button class="icone" id="btnDicionario" aria-label="Dicionário">📖</button>
       <button class="feedback" id="btnRelatorio">Encerrar</button>
     </div>
@@ -155,98 +156,138 @@
     <!-- AJUSTES -->
     <section id="tela-ajustes" class="tela">
       <form id="formAjustes" class="ajustes" onsubmit="return false">
-        <h2>Aluna</h2>
-        <label>Nome<input name="aluno" placeholder="Como a professora vai te chamar"></label>
-        <label>Nível
-          <select name="nivel">
-            <option value="A1">Básico (A1)</option>
-            <option value="A2">Básico (A2)</option>
-            <option value="B1">Intermediário (B1)</option>
-            <option value="B2">Intermediário avançado (B2)</option>
-            <option value="C1">Avançado (C1)</option>
-            <option value="C2">Fluente (C2)</option>
-          </select>
-        </label>
-        <label>Objetivos<input name="objetivos"></label>
-        <label>Assuntos de que gosta<input name="interesses" placeholder="ex.: viagens, séries, culinária"></label>
-
-        <h2>Rotina</h2>
-        <label>Horário do lembrete diário<input name="lembreteHora" type="time"></label>
-        <div class="duas">
-          <label>Conversas por semana<input name="metaConversas" type="number" min="1" max="21" inputmode="numeric"></label>
-          <label>Atividades por semana<input name="metaAtividades" type="number" min="1" max="7" inputmode="numeric"></label>
+        <!-- menu principal dos Ajustes -->
+        <div id="ajustesMenu" class="ajustes-menu">
+          <button type="button" class="ajuste-item" data-grupo="aluno"><span class="aj-ic">🎓</span><span class="aj-txt"><strong>Aluna</strong><small id="ajResumoAluno">Nome, nível, objetivos e interesses</small></span><span class="item-seta">›</span></button>
+          <button type="button" class="ajuste-item" data-grupo="professor"><span class="aj-ic">🧑‍🏫</span><span class="aj-txt"><strong id="ajTituloProf">Professora</strong><small>Nome, voz, jeito de falar e o que ela lembra de você</small></span><span class="item-seta">›</span></button>
+          <button type="button" class="ajuste-item" data-grupo="aprendizado"><span class="aj-ic">🧠</span><span class="aj-txt"><strong>Aprendizado</strong><small id="ajResumoAprend">Palavras aprendidas, erros e temas conversados</small></span><span class="item-seta">›</span></button>
+          <button type="button" class="ajuste-item" data-grupo="rotina"><span class="aj-ic">⏰</span><span class="aj-txt"><strong>Rotina e metas</strong><small>Lembrete diário e metas da semana</small></span><span class="item-seta">›</span></button>
+          <button type="button" class="ajuste-item" data-grupo="app"><span class="aj-ic">🎨</span><span class="aj-txt"><strong>Aparência e app</strong><small>Tema, tamanho do texto, dicionário e aulas</small></span><span class="item-seta">›</span></button>
+          <button type="button" class="ajuste-item" data-grupo="backup"><span class="aj-ic">💾</span><span class="aj-txt"><strong>Backup</strong><small>Salvar e restaurar seus dados</small></span><span class="item-seta">›</span></button>
+          <button type="button" class="ajuste-item" data-grupo="tecnico"><span class="aj-ic">🔧</span><span class="aj-txt"><strong>Configuração técnica</strong><small>Chave do Google e modelos de IA</small></span><span class="item-seta">›</span></button>
+          <p class="nota versao">Lero <span id="versao"></span></p>
         </div>
 
-        <h2>Professora ou professor</h2>
-        <label>Quem ensina
-          <select name="generoProf">
-            <option value="f">Professora</option>
-            <option value="m">Professor</option>
-          </select>
-        </label>
-        <label>Nome<input name="professor" placeholder="Você escolhe (ex.: Lia, Kate, Leo)"></label>
-        <label>Sotaque
-          <select name="sotaque">
-            <option value="en-US">Americano</option>
-            <option value="en-GB">Britânico</option>
-          </select>
-        </label>
-        <label>Velocidade da voz
-          <select name="velocidade">
-            <option value="0.8">Devagar</option>
-            <option value="0.95">Normal</option>
-            <option value="1.1">Rápida</option>
-          </select>
-        </label>
-        <label>Tema
-          <select name="tema">
-            <option value="auto">Automático (igual ao celular)</option>
-            <option value="claro">Claro</option>
-            <option value="escuro">Escuro</option>
-          </select>
-        </label>
-        <label>Dicionário
-          <select name="dicionario">
-            <option value="ia">Com a professora (IA): tradução, pronúncia e dicas</option>
-            <option value="livre">Gratuito sem IA: definições em inglês</option>
-          </select>
-        </label>
-        <label>Tamanho do texto
-          <select name="tamanhoTexto">
-            <option value="1">Normal</option>
-            <option value="1.12">Grande</option>
-            <option value="1.25">Muito grande</option>
-          </select>
-        </label>
-        <label class="linha"><input type="checkbox" name="lerRespostas"> Ler em voz alta as respostas do chat</label>
-        <label class="linha"><input type="checkbox" name="narrarAuto"> Ler os slides das aulas sozinho (dá para parar no botão)</label>
-
-        <h2>O que a professora sabe sobre você</h2>
-        <div id="memoria"></div>
-        <button type="button" class="perigo" id="btnApagarMemoria" hidden>Apagar tudo o que a professora sabe</button>
-
-        <h2>Backup</h2>
-        <p class="nota">Salve uma cópia de tudo (menos a chave) no Drive, no WhatsApp ou onde preferir.</p>
-        <div class="duas">
-          <button type="button" class="secundario" id="btnExportar">Fazer backup</button>
-          <button type="button" class="secundario" id="btnImportar">Restaurar</button>
+        <!-- cada grupo abre como uma tela própria -->
+        <div class="ajustes-grupo" data-grupo="aluno" hidden>
+          <label>Nome<input name="aluno" placeholder="Como a professora vai te chamar"></label>
+          <label>Nível
+            <select name="nivel">
+              <option value="A1">Básico (A1)</option>
+              <option value="A2">Básico (A2)</option>
+              <option value="B1">Intermediário (B1)</option>
+              <option value="B2">Intermediário avançado (B2)</option>
+              <option value="C1">Avançado (C1)</option>
+              <option value="C2">Fluente (C2)</option>
+            </select>
+          </label>
+          <label>Objetivos<input name="objetivos" placeholder="ex.: conversa e viagem"></label>
+          <label>Assuntos de que gosta<input name="interesses" placeholder="ex.: viagens, séries, culinária"></label>
+          <p class="nota">O nível muda as aulas que aparecem primeiro e o jeito como a professora fala com você.</p>
+          <button type="button" class="secundario" id="btnRefazerOb">Refazer as boas-vindas</button>
         </div>
-        <input type="file" id="arquivoBackup" accept="application/json,.json" hidden>
 
-        <details id="tecnico">
-          <summary>Configuração técnica (chave e modelos)</summary>
-          <p class="nota">A chave fica só neste celular. Nunca vai para o GitHub.</p>
-          <label>Chave do Google AI Studio (AIza…)<input name="geminiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <button type="button" class="secundario" id="btnTestar">Testar a chave</button>
-          <div class="nota" id="resultadoTeste"></div>
-          <label>Modelo do chat<input name="modeloTexto" autocapitalize="off" spellcheck="false"></label>
-          <label>Modelo da ligação<input name="modeloLive" autocapitalize="off" spellcheck="false"></label>
-          <label>Voz da ligação<input name="vozLive" autocapitalize="off" spellcheck="false"></label>
-        </details>
+        <div class="ajustes-grupo" data-grupo="professor" hidden>
+          <h2>Quem ensina</h2>
+          <label>Professora ou professor
+            <select name="generoProf">
+              <option value="f">Professora</option>
+              <option value="m">Professor</option>
+            </select>
+          </label>
+          <label>Nome<input name="professor" placeholder="Você escolhe (ex.: Lia, Kate, Leo)"></label>
+          <h2>Voz</h2>
+          <label>Sotaque
+            <select name="sotaque">
+              <option value="en-US">Americano</option>
+              <option value="en-GB">Britânico</option>
+            </select>
+          </label>
+          <label>Velocidade da voz
+            <select name="velocidade">
+              <option value="0.8">Devagar</option>
+              <option value="0.95">Normal</option>
+              <option value="1.1">Rápida</option>
+            </select>
+          </label>
+          <label>Voz na ligação
+            <select name="vozLive">
+              <option value="Kore">Kore (feminina, firme)</option>
+              <option value="Aoede">Aoede (feminina, leve)</option>
+              <option value="Leda">Leda (feminina, jovem)</option>
+              <option value="Zephyr">Zephyr (feminina, animada)</option>
+              <option value="Charon">Charon (masculina, calma)</option>
+              <option value="Puck">Puck (masculina, animada)</option>
+              <option value="Fenrir">Fenrir (masculina, expressiva)</option>
+              <option value="Orus">Orus (masculina, firme)</option>
+            </select>
+          </label>
+          <button type="button" class="secundario" id="btnOuvirVoz">🔊 Ouvir a voz do chat</button>
+          <label class="linha"><input type="checkbox" name="lerRespostas"> Ler em voz alta as respostas do chat</label>
+          <h2>O que <span class="nome-prof-a">a professora</span> lembra de você</h2>
+          <p class="nota">Usado para puxar assuntos de que você gosta. Toque no ✕ para apagar um item.</p>
+          <div id="memoria"></div>
+          <button type="button" class="perigo" id="btnApagarMemoria" hidden>Apagar tudo o que a professora sabe</button>
+          <button type="button" class="perigo" id="btnLimpar">Apagar histórico do chat</button>
+        </div>
 
-        <button type="button" class="secundario" id="btnRefazerOb">Refazer as boas-vindas</button>
-        <button type="button" class="perigo" id="btnLimpar">Apagar histórico do chat</button>
-        <p class="nota versao">Fase 2 <span id="versao"></span></p>
+        <div class="ajustes-grupo" data-grupo="aprendizado" hidden>
+          <p class="nota">Tudo o que a professora anotou nas conversas e ligações. Os erros e palavras viram treino na atividade de 5 minutos e nos cartões de revisão. Toque no ✕ para apagar um item.</p>
+          <div id="aprendizado"></div>
+        </div>
+
+        <div class="ajustes-grupo" data-grupo="rotina" hidden>
+          <label>Horário do lembrete diário<input name="lembreteHora" type="time"></label>
+          <div class="duas">
+            <label>Conversas por semana<input name="metaConversas" type="number" min="1" max="21" inputmode="numeric"></label>
+            <label>Atividades por semana<input name="metaAtividades" type="number" min="1" max="7" inputmode="numeric"></label>
+          </div>
+        </div>
+
+        <div class="ajustes-grupo" data-grupo="app" hidden>
+          <label>Tema
+            <select name="tema">
+              <option value="auto">Automático (igual ao celular)</option>
+              <option value="claro">Claro</option>
+              <option value="escuro">Escuro</option>
+            </select>
+          </label>
+          <label>Tamanho do texto
+            <select name="tamanhoTexto">
+              <option value="1">Normal</option>
+              <option value="1.12">Grande</option>
+              <option value="1.25">Muito grande</option>
+            </select>
+          </label>
+          <label>Dicionário
+            <select name="dicionario">
+              <option value="ia">Com a professora (IA): tradução, pronúncia e dicas</option>
+              <option value="livre">Gratuito sem IA: definições em inglês</option>
+            </select>
+          </label>
+          <label class="linha"><input type="checkbox" name="narrarAuto"> Ler os slides das aulas sozinho (dá para parar no botão)</label>
+        </div>
+
+        <div class="ajustes-grupo" data-grupo="backup" hidden>
+          <p class="nota">Salve uma cópia de tudo (menos a chave) no Drive, no WhatsApp ou onde preferir.</p>
+          <div class="duas">
+            <button type="button" class="secundario" id="btnExportar">Fazer backup</button>
+            <button type="button" class="secundario" id="btnImportar">Restaurar</button>
+          </div>
+          <input type="file" id="arquivoBackup" accept="application/json,.json" hidden>
+        </div>
+
+        <div class="ajustes-grupo" data-grupo="tecnico" hidden>
+          <details id="tecnico" open>
+            <summary>Chave e modelos</summary>
+            <p class="nota">A chave fica só neste celular. Nunca vai para o GitHub.</p>
+            <label>Chave do Google AI Studio (AIza…)<input name="geminiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+            <button type="button" class="secundario" id="btnTestar">Testar a chave</button>
+            <div class="nota" id="resultadoTeste"></div>
+            <label>Modelo do chat<input name="modeloTexto" autocapitalize="off" spellcheck="false"></label>
+            <label>Modelo da ligação<input name="modeloLive" autocapitalize="off" spellcheck="false"></label>
+          </details>
+        </div>
       </form>
     </section>
   </main>
