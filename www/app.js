@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSAO = '0.8';
+  var VERSAO = '0.8.1';
   var $ = function (id) { return document.getElementById(id); };
   var C = window.CONTEUDO;
 
@@ -51,7 +51,7 @@
      ========================================================= */
   var PADRAO = {
     aluno: '', nivel: 'B1', objetivos: 'conversa e viagem', interesses: '',
-    professor: '', generoProf: 'f', profDefinido: false, narrarAuto: false, tamanhoTexto: '1', sotaque: 'en-US', velocidade: '0.95', lerRespostas: true,
+    professor: '', generoProf: 'f', profDefinido: false, narrarAuto: false, tamanhoTexto: '1', tema: 'auto', dicionario: 'ia', sotaque: 'en-US', velocidade: '0.95', lerRespostas: true,
     geminiKey: '', modeloTexto: 'gemini-3.5-flash-lite', modeloLive: 'gemini-3.8-live', vozLive: 'Kore',
     interromper: false, vivaVoz: true,
     lembreteHora: '19:00', metaConversas: 3, metaAtividades: 5,
@@ -401,7 +401,6 @@
     if (!_corMarca) {
       var h = getComputedStyle(document.documentElement).getPropertyValue('--cor').trim().replace('#', '');
       _corMarca = h.length === 6 ? [0, 2, 4].map(function (i) { return parseInt(h.substr(i, 2), 16); }).join(',') : '215,38,61';
-      if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { _corMarca = null; });
     }
     return _corMarca;
   }
@@ -1511,7 +1510,16 @@
     b.onclick = function () { mostrarTela(b.getAttribute('data-tela')); };
   });
   // tamanho do texto escolhido em Ajustes (aumenta a tela inteira por igual)
-  function aplicarTamanhoTexto() { document.body.style.zoom = String(Number(cfg.tamanhoTexto) || 1); }
+  function aplicarTamanhoTexto() { document.body.style.zoom = String(Number(cfg.tamanhoTexto) || 1); aplicarTema(); }
+  // tema claro, escuro ou automático (segue o celular)
+  var mqEscuro = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function aplicarTema() {
+    var escuro = cfg.tema === 'escuro' || (cfg.tema !== 'claro' && mqEscuro && mqEscuro.matches);
+    document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
+    var m = document.getElementById('corTema'); if (m) m.setAttribute('content', escuro ? '#111827' : '#FAFAF7');
+    _corMarca = null;
+  }
+  if (mqEscuro && mqEscuro.addEventListener) mqEscuro.addEventListener('change', aplicarTema);
   var historicoTelas = [];
   function mostrarTela(t, voltando) {
     if (!voltando && t !== telaAtual) { historicoTelas.push(telaAtual); if (historicoTelas.length > 20) historicoTelas.shift(); }

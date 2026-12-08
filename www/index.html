@@ -3,8 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#FAFAF7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#111827" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" id="corTema" content="#FAFAF7">
+  <script>
+    /* tema antes de desenhar a tela: segue o celular até o app carregar a escolha da aluna */
+    (function () {
+      var t = 'auto';
+      try { var c = JSON.parse(localStorage.getItem('cfg') || '{}'); t = c.tema || 'auto'; } catch (e) {}
+      var escuro = t === 'escuro' || (t === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
+    })();
+  </script>
   <title>Lero</title>
   <link rel="stylesheet" href="app.css">
 </head>
@@ -188,6 +196,19 @@
             <option value="0.8">Devagar</option>
             <option value="0.95">Normal</option>
             <option value="1.1">Rápida</option>
+          </select>
+        </label>
+        <label>Tema
+          <select name="tema">
+            <option value="auto">Automático (igual ao celular)</option>
+            <option value="claro">Claro</option>
+            <option value="escuro">Escuro</option>
+          </select>
+        </label>
+        <label>Dicionário
+          <select name="dicionario">
+            <option value="ia">Com a professora (IA): tradução, pronúncia e dicas</option>
+            <option value="livre">Gratuito sem IA: definições em inglês</option>
           </select>
         </label>
         <label>Tamanho do texto

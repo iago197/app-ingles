@@ -58,17 +58,45 @@ window.criarExtras = function (A) {
     required: ['palavra', 'pronuncia', 'classe', 'traducoes', 'exemplos', 'dica']
   };
   function chave(p) { return String(p || '').trim().toLowerCase().replace(/[’]/g, "'").replace(/^[^a-zà-ú']+|[^a-zà-ú']+$/gi, ''); }
+  // dicionário gratuito e sem IA (Free Dictionary API): pronúncia gravada, fonética e definições em inglês
+  var CLASSES = { noun: 'substantivo', verb: 'verbo', adjective: 'adjetivo', adverb: 'advérbio', pronoun: 'pronome', preposition: 'preposição', conjunction: 'conjunção', interjection: 'interjeição', exclamation: 'exclamação' };
+  function buscarLivre(palavra) {
+    var p = chave(palavra);
+    if (!/^[a-z' -]+$/.test(p)) return Promise.reject(new Error('O dicionário sem IA só aceita palavras em inglês. Use o botão do Google Tradutor abaixo.'));
+    return fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(p)).then(function (r) {
+      if (r.status === 404) throw new Error('Não achei essa palavra no dicionário gratuito. Confira a escrita ou use o Google Tradutor.');
+      if (!r.ok) throw new Error('O dicionário gratuito não respondeu agora.');
+      return r.json();
+    }).then(function (j) {
+      var e = j[0] || {};
+      var fon = e.phonetic || ((e.phonetics || []).filter(function (f) { return f.text; })[0] || {}).text || '';
+      var audio = ((e.phonetics || []).filter(function (f) { return f.audio; })[0] || {}).audio || '';
+      var defs = [], exemplos = [], classes = [];
+      (e.meanings || []).forEach(function (m) {
+        classes.push(CLASSES[m.partOfSpeech] || m.partOfSpeech);
+        (m.definitions || []).slice(0, 2).forEach(function (d) {
+          if (defs.length < 4) defs.push(d.definition);
+          if (d.example && exemplos.length < 2) exemplos.push({ en: d.example, pt: '' });
+        });
+      });
+      return { palavra: e.word || p, pronuncia: fon, classe: classes.filter(function (c, i) { return classes.indexOf(c) === i; }).join(', '), traducoes: [], definicoes: defs, exemplos: exemplos, dica: '', audio: audio, livre: true };
+    });
+  }
   function buscar(palavra, contexto) {
     var k = chave(palavra);
     if (!k) return Promise.reject(new Error('Digite uma palavra.'));
     if (dic[k]) return Promise.resolve(dic[k]);
-    if (!A.temIA()) return Promise.reject(new Error('Sem internet ou sem chave do Google: só dá para ver palavras já consultadas.'));
+    if (A.cfg().dicionario === 'livre' || !A.temIA()) return buscarLivre(palavra);
     var pedido = 'Dicionário de inglês para uma brasileira de nível ' + A.cfg().nivel + '. Explique a palavra ou expressão "' + palavra + '"' +
       (contexto ? ' como ela aparece nesta frase: "' + contexto + '"' : '') + '. Se ela escreveu em português, dê a palavra em inglês.\n' +
       'palavra: a palavra em inglês na forma de dicionário. pronuncia: como se fala, escrito como se lê em português (ex.: think = fink com a língua entre os dentes; seja simples). ' +
       'classe: em português (substantivo, verbo, adjetivo, expressão...). traducoes: 1 a 4 traduções, a mais comum primeiro. exemplos: 2 frases curtas e naturais com tradução. ' +
       'dica: um macete curto ou erro comum de brasileiros (ou texto vazio). Não use markdown.';
-    return A.geminiJson('', [{ role: 'user', parts: [{ text: pedido }] }], ESQUEMA_VERBETE, 900).then(function (j) {
+    return A.geminiJson('', [{ role: 'user', parts: [{ text: pedido }] }], ESQUEMA_VERBETE, 900).catch(function (e) {
+      // sem cota ou sem resposta da IA: cai no dicionário gratuito
+      return buscarLivre(palavra).then(function (v) { v.avisoIA = e.message; return { __livre: v }; });
+    }).then(function (j) {
+      if (j && j.__livre) return j.__livre;
       if (!j || !String(j.palavra || '').trim() || !Array.isArray(j.traducoes) || !j.traducoes.length) throw new Error('Não achei essa palavra. Confira a escrita.');
       j.exemplos = (j.exemplos || []).filter(function (e) { return e && e.en; }).slice(0, 3);
       j.consultada = A.hoje();
@@ -79,16 +107,34 @@ window.criarExtras = function (A) {
       return j;
     });
   }
+  function linkTradutor(p) {
+    var pt = /[à-úç]/i.test(p);
+    return 'https://translate.google.com/?sl=' + (pt ? 'pt' : 'auto') + '&tl=' + (pt ? 'en' : 'pt') + '&text=' + encodeURIComponent(p) + '&op=translate';
+  }
+  function botaoTradutor(p) {
+    var a = el('a', 'secundario mini botao-link', '🌐 Abrir no Google Tradutor');
+    a.href = linkTradutor(p); a.target = '_blank'; a.rel = 'noopener';
+    return a;
+  }
   function mostrarVerbete(area, v) {
     var card = el('div', 'slide verbete');
     var topo = el('div', 'verbete-topo');
     var t = el('div');
     t.appendChild(el('h2', 'slide-titulo', v.palavra));
     t.appendChild(el('p', 'nota', v.classe + (v.pronuncia ? ' · fala-se: ' + v.pronuncia : '')));
-    var ouvir = el('button', 'ouvir-grande', '🔊'); ouvir.onclick = function () { A.falar(v.palavra); };
+    var ouvir = el('button', 'ouvir-grande', '🔊');
+    ouvir.onclick = function () {
+      if (v.audio) { try { new Audio(v.audio).play().catch(function () { A.falar(v.palavra); }); return; } catch (e) {} }
+      A.falar(v.palavra);
+    };
     topo.appendChild(t); topo.appendChild(ouvir);
     card.appendChild(topo);
-    card.appendChild(el('p', 'slide-texto', v.traducoes.join(', ')));
+    if (v.traducoes.length) card.appendChild(el('p', 'slide-texto', v.traducoes.join(', ')));
+    if (v.definicoes && v.definicoes.length) {
+      var ol = el('ol', 'definicoes');
+      v.definicoes.forEach(function (d) { ol.appendChild(el('li', null, d)); });
+      card.appendChild(ol);
+    }
     if (v.exemplos.length) {
       var ul = el('ul', 'expressoes');
       v.exemplos.forEach(function (e) {
@@ -100,9 +146,15 @@ window.criarExtras = function (A) {
       card.appendChild(ul);
     }
     if (v.dica) card.appendChild(el('p', 'slide-dica', '💡 ' + v.dica));
-    var add = el('button', 'secundario mini', '➕ Pôr na revisão');
-    add.onclick = function () { A.novoCartao(v.traducoes[0], v.palavra, 'palavra'); add.disabled = true; add.textContent = '✓ Está na revisão'; };
-    card.appendChild(add);
+    var acoes = el('div', 'slide-acoes');
+    if (v.traducoes.length) {
+      var add = el('button', 'secundario mini', '➕ Pôr na revisão');
+      add.onclick = function () { A.novoCartao(v.traducoes[0], v.palavra, 'palavra'); add.disabled = true; add.textContent = '✓ Está na revisão'; };
+      acoes.appendChild(add);
+    }
+    acoes.appendChild(botaoTradutor(v.palavra));
+    card.appendChild(acoes);
+    if (v.livre) card.appendChild(el('p', 'nota', 'Dicionário gratuito sem IA: definições em inglês e pronúncia gravada.' + (v.avisoIA ? ' (A IA não respondeu: ' + v.avisoIA + ')' : '') + ' Para a tradução, use o Google Tradutor.'));
     area.appendChild(card);
   }
   function abrirDicionario(palavra, contexto) {
@@ -132,7 +184,7 @@ window.criarExtras = function (A) {
       if (!p) { listarRecentes(); return; }
       res.innerHTML = ''; res.appendChild(el('p', 'atv-carregando', 'Procurando…'));
       buscar(p, ctx).then(function (v) { res.innerHTML = ''; mostrarVerbete(res, v); })
-        .catch(function (e) { res.innerHTML = ''; res.appendChild(el('p', 'atv-carregando', e.message)); });
+        .catch(function (e) { res.innerHTML = ''; res.appendChild(el('p', 'atv-carregando', e.message)); res.appendChild(botaoTradutor(p)); });
     };
     linha.onsubmit = function (ev) { ev.preventDefault(); inp.blur(); procurar(); };
     if (palavra) procurar(contexto); else { listarRecentes(); setTimeout(function () { inp.focus(); }, 200); }
