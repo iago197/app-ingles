@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSAO = '0.9.2';
+  var VERSAO = '0.10';
   var $ = function (id) { return document.getElementById(id); };
   var C = window.CONTEUDO;
 
@@ -383,10 +383,20 @@
     if (!m) return { principal: texto || '', correcao: '' };
     return { principal: texto.slice(0, m.index).trim(), correcao: m[1].trim() };
   }
-  function falar(texto, idioma, ritmo) {
+  function falar(texto, idioma, ritmo, opc) {
     texto = dividirCorrecao(texto).principal.replace(/[*_#`]/g, '');
     if (!texto) return Promise.resolve();
     var rate = ritmo || Number(cfg.velocidade) || 0.95, lang = idioma || cfg.sotaque;
+    if (usarVozIA()) {
+      return falarIA(texto, rate, opc && opc.guardar).catch(function (e) {
+        if (e && e.parado) return;
+        vozIAFalhou(e);
+        return falarCelular(texto, lang, rate);
+      });
+    }
+    return falarCelular(texto, lang, rate);
+  }
+  function falarCelular(texto, lang, rate) {
     var v = vozEscolhida(lang);
     if (isNativo && TTS) {
       var op = { text: texto, lang: lang, rate: rate, pitch: 1.0, volume: 1.0, category: 'playback' };
@@ -426,7 +436,7 @@
     return Promise.resolve();
   }
   function vozEscolhida(lang) {
-    if (!cfg.vozChat || !/^en/i.test(lang || '')) return null;
+    if (!cfg.vozChat || cfg.vozChat === VOZ_IA || !/^en/i.test(lang || '')) return null;
     for (var i = 0; i < vozesCelular.length; i++) if (vozesCelular[i].uri === cfg.vozChat) return vozesCelular[i];
     return null;
   }
@@ -434,6 +444,7 @@
     var sel = $('selVozChat'); if (!sel) return;
     sel.innerHTML = '';
     var pad = el('option', null, 'Padrão do celular'); pad.value = ''; sel.appendChild(pad);
+    var ia = el('option', null, '✨ Mesma voz da ligação (IA, precisa de internet)'); ia.value = VOZ_IA; sel.appendChild(ia);
     var cont = { US: 0, GB: 0, outra: 0 };
     vozesCelular.slice().sort(function (a, b) {
       var pa = a.lang.toLowerCase() === cfg.sotaque.toLowerCase() ? 0 : 1, pb = b.lang.toLowerCase() === cfg.sotaque.toLowerCase() ? 0 : 1;
@@ -448,7 +459,109 @@
     sel.value = cfg.vozChat || '';
     if (sel.value !== (cfg.vozChat || '')) sel.value = '';
   }
+  /* ===== voz da IA (a mesma da ligação) para o chat e as aulas =====
+     Cada fala abre uma sessão curtinha da ligação, que lê o texto em voz alta.
+     Nas aulas, leituras e dicionário o áudio fica salvo no celular e depois toca na hora, sem internet. */
+  var VOZ_IA = '__ia__';
+  var falhaIA = 0, avisouFalhaIA = false, falaIA = null, memoriaVoz = {};
+  function usarVozIA() { return cfg.vozChat === VOZ_IA && !!cfg.geminiKey && !lig && Date.now() - falhaIA > 10 * 60000; }
+  function vozIAFalhou(e) {
+    falhaIA = Date.now();
+    if (!avisouFalhaIA) { avisouFalhaIA = true; avisoToast('A voz da IA não respondeu' + (e && e.message ? ' (' + e.message + ')' : '') + '. Usando a voz do celular por enquanto.'); }
+  }
+  function hashTexto(t) { var h = 5381; for (var i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+  function chaveVoz(texto, rate) { return hashTexto((cfg.vozLive || 'Kore') + '|' + (rate < 0.85 ? 'devagar' : 'normal') + '|' + texto); }
+  function lerVozGuardada(k) {
+    if (memoriaVoz[k]) return Promise.resolve(memoriaVoz[k]);
+    if (!(isNativo && FS)) return Promise.resolve(null);
+    return FS.readFile({ path: 'voz/' + k + '.txt', directory: 'DATA', encoding: 'utf8' }).then(function (r) { return r && r.data ? String(r.data) : null; }).catch(function () { return null; });
+  }
+  // índice das vozes salvas (tamanho e data) para mostrar o espaço usado e apagar as mais antigas acima de 80 MB
+  var vozIndice = {}, LIMITE_VOZ = 80 * 1024 * 1024;
+  function tamanhoVozes() { return Object.keys(vozIndice).reduce(function (t, k) { return t + (vozIndice[k].b || 0); }, 0); }
+  function guardarVoz(k, b64) {
+    memoriaVoz[k] = b64;
+    var ks = Object.keys(memoriaVoz); if (ks.length > 40) delete memoriaVoz[ks[0]];
+    if (!(isNativo && FS)) return;
+    FS.writeFile({ path: 'voz/' + k + '.txt', data: b64, directory: 'DATA', encoding: 'utf8', recursive: true }).then(function () {
+      vozIndice[k] = { b: b64.length, t: Date.now() };
+      var total = tamanhoVozes();
+      if (total > LIMITE_VOZ) {
+        Object.keys(vozIndice).sort(function (a, b) { return vozIndice[a].t - vozIndice[b].t; }).forEach(function (x) {
+          if (total <= LIMITE_VOZ * 0.8 || x === k) return;
+          total -= vozIndice[x].b; delete vozIndice[x];
+          FS.deleteFile({ path: 'voz/' + x + '.txt', directory: 'DATA' }).catch(function () {});
+        });
+      }
+      guardar('vozIndice', vozIndice); renderEspacoVoz();
+    }).catch(function () {});
+  }
+  function renderEspacoVoz() {
+    var e = $('espacoVoz'); if (!e) return;
+    var mb = tamanhoVozes() / 1048576, n = Object.keys(vozIndice).length;
+    e.textContent = n ? n + ' falas salvas (' + (mb < 1 ? mb.toFixed(1) : Math.round(mb)) + ' MB)' : 'Nenhuma fala salva ainda.';
+    $('btnApagarVozes').hidden = !n;
+  }
+  function tocarPcm24(b64) {
+    var AC = window.AudioContext || window.webkitAudioContext, ctx = new AC({ sampleRate: 24000 });
+    var bytes = bytesDeB64(b64), n = bytes.length >> 1, dv = new DataView(bytes.buffer, bytes.byteOffset, n * 2);
+    var buf = ctx.createBuffer(1, Math.max(1, n), 24000), ch = buf.getChannelData(0);
+    for (var i = 0; i < n; i++) ch[i] = dv.getInt16(i * 2, true) / 32768;
+    return new Promise(function (ok, erro) {
+      var src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+      var acabou = function (parado) { if (falaIA && falaIA.src === src) falaIA = null; try { ctx.close(); } catch (e) {} if (parado) erro({ parado: true }); else ok(); };
+      src.onended = function () { acabou(false); };
+      falaIA = { src: src, parar: function () { src.onended = null; try { src.stop(); } catch (e) {} acabou(true); } };
+      if (ctx.state === 'suspended') ctx.resume();
+      src.start();
+    });
+  }
+  function gerarVozIA(texto, rate) {
+    return new Promise(function (ok, erro) {
+      var partes = [], terminou = false;
+      var ws = new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' + encodeURIComponent(cfg.geminiKey));
+      var fim = function (e) { if (terminou) return; terminou = true; clearTimeout(limite); try { ws.close(); } catch (x) {} if (e) erro(e); else if (!partes.length) erro(new Error('sem áudio')); else ok(juntarB64(partes)); };
+      var limite = setTimeout(function () { fim(new Error('demorou demais')); }, 20000);
+      falaIA = { parar: function () { fim({ parado: true }); } };
+      ws.onopen = function () {
+        ws.send(JSON.stringify({ setup: { model: 'models/' + cfg.modeloLive,
+          generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.vozLive || 'Kore' } } } },
+          systemInstruction: { parts: [{ text: 'You are a text-to-speech reader for an English learning app. Read the text you receive aloud exactly as written, word for word, in the language it is written in (English or Brazilian Portuguese), with warm, natural intonation' + (rate < 0.85 ? ', speaking slowly and clearly' : '') + '. Never add, remove, translate, explain or answer anything. Say nothing else.' }] } } }));
+      };
+      ws.onmessage = function (ev) {
+        var tratar = function (txt) {
+          var m; try { m = JSON.parse(txt); } catch (e) { return; }
+          if (m.setupComplete) { ws.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text: texto }] }], turnComplete: true } })); return; }
+          var sc = m.serverContent; if (!sc) return;
+          (sc.modelTurn && sc.modelTurn.parts || []).forEach(function (p) { if (p.inlineData && p.inlineData.data) partes.push(p.inlineData.data); });
+          if (sc.turnComplete) fim();
+        };
+        if (typeof ev.data === 'string') tratar(ev.data); else if (ev.data && ev.data.text) ev.data.text().then(tratar);
+      };
+      ws.onerror = function () { fim(new Error('sem conexão')); };
+      ws.onclose = function (ev) { if (!terminou) fim(partes.length ? null : new Error(ev.reason || 'código ' + ev.code)); };
+    });
+  }
+  function juntarB64(partes) {
+    if (partes.length === 1) return partes[0];
+    var bs = partes.map(bytesDeB64), total = bs.reduce(function (t, b) { return t + b.length; }, 0), out = new Uint8Array(total), o = 0;
+    bs.forEach(function (b) { out.set(b, o); o += b.length; });
+    return b64DeBytes(out);
+  }
+  function falarIA(texto, rate, guardar) {
+    pararFala();
+    var k = chaveVoz(texto, rate);
+    return lerVozGuardada(k).then(function (b64) {
+      if (b64) return tocarPcm24(b64);
+      if (navigator.onLine === false) throw new Error('sem internet');
+      return gerarVozIA(texto, rate).then(function (novo) {
+        if (guardar) guardarVoz(k, novo);
+        return tocarPcm24(novo);
+      });
+    });
+  }
   function pararFala() {
+    if (falaIA) { var f = falaIA; falaIA = null; f.parar(); }
     if (isNativo && TTS) TTS.stop().catch(function () {});
     else if (window.speechSynthesis) speechSynthesis.cancel();
   }
@@ -966,7 +1079,7 @@
     el: el, guardar: guardar, ler: ler, hoje: hoje, embaralhar: embaralhar, normal: normal,
     cfg: function () { return cfg; }, perfil: function () { return perfil; },
     geminiJson: geminiJson, temIA: function () { return !!cfg.geminiKey && navigator.onLine !== false; },
-    falar: falar, pararFala: pararFala, reconhecer: reconhecer, temReconhecimento: temReconhecimento,
+    falar: function (t, i, r) { return falar(t, i, r, { guardar: true }); }, pararFala: pararFala, reconhecer: reconhecer, temReconhecimento: temReconhecimento,
     avisoToast: avisoToast, abrirModal: abrirModal, renderInicio: function () { renderInicio(); },
     novoCartao: function (f, v, t) { novoCartao(f, v, t); guardar('cartoes', cartoes); }, registrarEstudo: registrarEstudo,
     comProf: aProf, questoesBanco: function () { return C.questoes; }
@@ -1642,6 +1755,7 @@
     cfg.metaConversas = Math.max(1, Math.min(21, parseInt(cfg.metaConversas, 10) || 3));
     cfg.metaAtividades = Math.max(1, Math.min(7, parseInt(cfg.metaAtividades, 10) || 5));
     if (ev && ev.target && ev.target.name === 'generoProf') { ajustarVozPorGenero(); preencherForm(); }
+    if (ev && ev.target && (ev.target.name === 'vozChat' || ev.target.name === 'vozLive')) { falhaIA = 0; avisouFalhaIA = false; }
     if (ev && ev.target && (ev.target.name === 'vozChat' || ev.target.name === 'sotaque')) { if (ev.target.name === 'sotaque') preencherVozes(); setTimeout(function () { $('btnOuvirVoz').click(); }, 50); }
     if (ev && ev.target && ev.target.name === 'professor') cfg.profDefinido = true;
     if (ev && ev.target && ev.target.name === 'nivel') AU.nivelReset();
@@ -1752,7 +1866,7 @@
     $('formAjustes').scrollTop = 0;
   }
   Array.prototype.forEach.call(document.querySelectorAll('.ajuste-item'), function (b) {
-    b.onclick = function () { renderMemoria(); if (b.getAttribute('data-grupo') === 'professor') carregarVozes(); abrirGrupoAjustes(b.getAttribute('data-grupo')); };
+    b.onclick = function () { renderMemoria(); renderEspacoVoz(); if (b.getAttribute('data-grupo') === 'professor') carregarVozes(); abrirGrupoAjustes(b.getAttribute('data-grupo')); };
   });
   Array.prototype.forEach.call(document.querySelectorAll('.ajustes-grupo'), function (d) {
     var v = el('button', 'voltar-ajustes', '‹ Ajustes'); v.type = 'button';
@@ -1812,6 +1926,16 @@
     ws.onclose = function (ev) { clearTimeout(limite); if (!terminou) fim(ev.code === 1000 ? '' : 'A IA recusou o teste (' + (ev.reason || ev.code) + ').'); };
   }
   $('btnOuvirVozLig').onclick = ouvirVozLigacao;
+  $('btnApagarVozes').onclick = function () {
+    abrirModal('Apagar vozes salvas?', 'As falas das aulas com a voz da IA serão geradas de novo quando precisar (com internet).', [
+      { texto: 'Cancelar' },
+      { texto: 'Apagar', classe: 'grande', acao: function () {
+        memoriaVoz = {}; vozIndice = {}; guardar('vozIndice', vozIndice);
+        if (isNativo && FS) FS.rmdir({ path: 'voz', directory: 'DATA', recursive: true }).catch(function () {});
+        renderEspacoVoz(); avisoToast('Vozes salvas apagadas.');
+      } }
+    ]);
+  };
   // botão de tema no topo: alterna entre claro e escuro
   function renderBotaoTema() {
     var escuro = document.documentElement.getAttribute('data-tema') === 'escuro';
@@ -1837,7 +1961,7 @@
      Início do app
      ========================================================= */
   $('versao').textContent = 'v' + VERSAO;
-  Promise.all(['cfg', 'historico', 'perfil', 'diario', 'cartoes', 'missoes', 'atividade'].map(ler).concat([AU.carregar(), EX.carregar(), checarReconhecimento(), carregarVozes()])).then(function (r) {
+  Promise.all(['cfg', 'historico', 'perfil', 'diario', 'cartoes', 'missoes', 'atividade'].map(ler).concat([AU.carregar(), EX.carregar(), checarReconhecimento(), carregarVozes(), ler('vozIndice').then(function (v) { vozIndice = v || {}; })])).then(function (r) {
     if (r[0]) {
       cfg = Object.assign({}, PADRAO, r[0]);
       if (!r[0].profDefinido && cfg.professor === 'Emma') cfg.professor = '';

@@ -229,7 +229,9 @@
             </select>
           </label>
           <button type="button" class="secundario" id="btnOuvirVozLig">🔊 Ouvir a voz da ligação</button>
-          <p class="nota">O chat e as aulas usam as vozes instaladas no celular. A ligação usa as vozes da IA do Google, que são outras.</p>
+          <p class="nota">O chat e as aulas podem usar as vozes do celular (funcionam sem internet) ou a mesma voz da ligação (✨ IA): ela demora 1 a 2 segundos a mais e precisa de internet. Nas aulas, leituras e dicionário, cada fala com a voz da IA é salva no celular e depois toca na hora, mesmo sem internet. Sem internet ou sem cota, o app usa a voz do celular.</p>
+          <p class="nota" id="espacoVoz"></p>
+          <button type="button" class="secundario" id="btnApagarVozes" hidden>Apagar vozes salvas</button>
           <label class="linha"><input type="checkbox" name="lerRespostas"> Ler em voz alta as respostas do chat</label>
           <h2>O que <span class="nome-prof-a">a professora</span> lembra de você</h2>
           <p class="nota">Usado para puxar assuntos de que você gosta. Toque no ✕ para apagar um item.</p>
