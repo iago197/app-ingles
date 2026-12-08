@@ -340,3 +340,39 @@ main { flex: 1; overflow: hidden; position: relative; }
 .slide-acoes button.falando { background: var(--perigo); color: #fff; border-color: var(--perigo); }
 .auto-narrar { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--suave); }
 .auto-narrar input { width: 18px; height: 18px; margin: 0; }
+
+/* ===== v0.8: dicionário, leituras, sugestões, progresso ===== */
+.topo-acoes { display: flex; align-items: center; gap: 2px; }
+.topo-acoes .icone { font-size: 20px; padding: 6px 8px; }
+.explorar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.explorar button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 4px; border-radius: 16px; border: 1px solid var(--borda); background: var(--cartao); color: var(--texto); font-size: 12px; line-height: 1.2; }
+.explorar button span { font-size: 22px; }
+.extra-titulo { font-size: 17px; flex: 1; }
+.dic-busca { display: flex; gap: 8px; margin-bottom: 12px; }
+.dic-busca input { flex: 1; min-width: 0; padding: 12px; border: 1px solid var(--borda); border-radius: 12px; background: var(--cartao); color: var(--texto); font: inherit; }
+.dic-busca button { width: auto; margin: 0; }
+.verbete-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.verbete-topo .nota { margin: 4px 0 0; }
+.chips-palavras { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-palavra { border: 1px solid var(--borda); background: var(--cartao); color: var(--texto); border-radius: 16px; padding: 6px 12px; font-size: 14px; }
+.msg.prof .pal { cursor: pointer; border-radius: 4px; }
+.msg.prof .pal:active { background: var(--cor-clara); }
+.midia { display: flex; gap: 10px; align-items: flex-start; }
+.midia-txt { flex: 1; }
+.midia h2 { margin: 2px 0 4px; font-size: 17px; }
+.midia p { margin: 0 0 4px; }
+.leitura { gap: 4px; }
+.frase-leitura { margin: 0; padding: 6px 4px; border-radius: 8px; font-size: 18px; line-height: 1.5; cursor: pointer; }
+.frase-leitura:active { background: var(--cor-clara); }
+.frase-pt { display: block; font-size: 14px; color: var(--suave); }
+.frase-pt[hidden] { display: none !important; }
+.painel-grade { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.painel-item { display: flex; flex-direction: column; align-items: center; padding: 12px 4px; border-radius: 14px; background: var(--cartao); border: 1px solid var(--borda); text-align: center; }
+.painel-item strong { font-size: 22px; }
+.painel-item small { color: var(--suave); font-size: 12px; }
+.painel-ic { font-size: 18px; }
+.painel-titulo { font-size: 17px; margin: 18px 0 8px; }
+.painel-nivel { padding: 10px 12px; border-radius: 14px; background: var(--cartao); border: 1px solid var(--borda); margin-bottom: 8px; }
+.painel-nivel.atual { border-color: var(--cor); }
+.painel-nivel-topo { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.painel-nivel-topo small { color: var(--suave); font-size: 12px; white-space: nowrap; }

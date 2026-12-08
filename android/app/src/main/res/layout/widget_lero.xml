@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/wRaiz"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="14dp"
+    android:background="@drawable/widget_fundo">
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="Lero" android:textColor="#D7263D" android:textStyle="bold" android:textSize="13sp" />
+    <TextView android:id="@+id/wSeq" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="🔥 0 dias" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="22sp" />
+    <TextView android:id="@+id/wStatus" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="Bora praticar 5 minutinhos?" android:textColor="#FFFFFF" android:textSize="14sp" />
+    <TextView android:id="@+id/wProx" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="Toque para abrir" android:textColor="#BDBDBD" android:textSize="12sp" android:maxLines="1" android:ellipsize="end" />
+</LinearLayout>

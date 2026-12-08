@@ -26,6 +26,13 @@ public class ChamadaPlugin extends Plugin {
         return (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
     }
 
+    /** Pede ao widget da tela inicial para reler o resumo salvo pelo app. */
+    @PluginMethod
+    public void atualizarWidget(PluginCall call) {
+        try { LeroWidget.atualizarTodos(getContext()); call.resolve(); }
+        catch (Exception e) { call.reject(e.getMessage()); }
+    }
+
     @PluginMethod
     public void iniciar(PluginCall call) {
         try {

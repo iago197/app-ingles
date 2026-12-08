@@ -4,4 +4,5 @@
     <string name="title_activity_main">Lero</string>
     <string name="package_name">com.iagoanper.appingles</string>
     <string name="custom_url_scheme">com.iagoanper.appingles</string>
+    <string name="widget_descricao">Sua sequência de dias e a próxima aula</string>
 </resources>

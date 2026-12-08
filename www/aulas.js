@@ -721,6 +721,15 @@ window.criarAulas = function (A) {
     carregar: carregar, render: render, renderCartaoInicio: renderCartaoInicio, renderExercicio: renderExercicio,
     voltar: voltar, abrirAula: abrirAula, abrirModulo: abrirModulo, abrirProva: abrirProva, abrirQuiz: abrirQuiz,
     resumoAulas: resumoAulas, dadosBackup: dadosBackup, restaurar: restaurar, semelhanca: semelhanca,
-    nivelReset: function () { nivelAberto = ''; }
+    nivelReset: function () { nivelAberto = ''; },
+    proxima: function () { var p = proxima(); return p && p.aula ? p.aula.titulo : p ? 'Prova: ' + p.modulo.titulo : ''; },
+    estatisticas: function () {
+      var aluno = nivelDoAluno();
+      return CUR.map(function (n) {
+        var total = 0, feitas = 0, provas = 0;
+        n.modulos.forEach(function (m) { total += m.aulas.length; feitas += aulasFeitas(m); if ((prog.provas[m.id] || {}).passou) provas++; });
+        return { nivel: n.nivel, nome: n.nome, total: total, feitas: feitas, modulos: n.modulos.length, provas: provas, atual: n.nivel === aluno };
+      });
+    }
   };
 };

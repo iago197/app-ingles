@@ -17,7 +17,11 @@
         <small id="subTitulo">Seu inglês de hoje</small>
       </div>
     </div>
-    <button class="feedback" id="btnRelatorio">Encerrar</button>
+    <div class="topo-acoes">
+      <button class="icone" id="btnSom" hidden aria-label="Voz das respostas">🔊</button>
+      <button class="icone" id="btnDicionario" aria-label="Dicionário">📖</button>
+      <button class="feedback" id="btnRelatorio">Encerrar</button>
+    </div>
   </header>
 
   <main>
@@ -71,6 +75,13 @@
             <p id="atvStatus">3 questões, 1 cartão e 1 curiosidade</p>
           </div>
           <button class="grande mini" id="btnAtividade">Começar</button>
+        </div>
+
+        <div class="explorar">
+          <button id="btnProgresso"><span>📊</span>Meu progresso</button>
+          <button id="btnLeituras"><span>📖</span>Leituras</button>
+          <button id="btnMidia"><span>🎬</span>Assistir e ouvir</button>
+          <button id="btnDicInicio"><span>🔎</span>Dicionário</button>
         </div>
 
         <div class="cartao-ini atividade" id="cardRevisao" hidden>
@@ -249,6 +260,13 @@
     <div class="tc-corpo" id="atvConteudo"></div>
   </div>
 
+  <!-- dicionário, leituras, sugestões e progresso -->
+  <div class="tela-cheia" id="telaExtra" hidden>
+    <div class="tc-topo"><strong id="extraTitulo" class="extra-titulo"></strong><button class="icone" id="btnFecharExtra" aria-label="Fechar">✕</button></div>
+    <div class="tc-corpo" id="extraCorpo"></div>
+    <div class="tc-rodape" id="extraRodape" hidden></div>
+  </div>
+
   <!-- aulas, provas e quiz -->
   <div class="tela-cheia" id="telaAula" hidden>
     <div class="tc-topo"><div class="atv-progresso" id="aulaProgresso"></div><button class="icone" id="btnFecharAula" aria-label="Fechar">✕</button></div>
@@ -333,6 +351,7 @@
   <script src="curriculo.js"></script>
   <script src="aulas/a1.js"></script>
   <script src="aulas.js"></script>
+  <script src="extras.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

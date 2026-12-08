@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSAO = '0.7';
+  var VERSAO = '0.8';
   var $ = function (id) { return document.getElementById(id); };
   var C = window.CONTEUDO;
 
@@ -419,7 +419,7 @@
     d.className = 'msg ' + papel + (extra ? ' ' + extra : '');
     if (papel === 'prof') {
       var partes = dividirCorrecao(texto);
-      d.appendChild(document.createTextNode(partes.principal));
+      if (window.__EX) window.__EX.textoTocavel(d, partes.principal); else d.appendChild(document.createTextNode(partes.principal));
       var b = document.createElement('button');
       b.className = 'ouvir'; b.textContent = '🔊'; b.setAttribute('aria-label', 'Ouvir');
       b.onclick = function () { pararFala(); falar(texto); };
@@ -929,6 +929,40 @@
     comProf: aProf, questoesBanco: function () { return C.questoes; }
   };
   var AU = window.criarAulas(APP);
+  APP.renderExercicio = AU.renderExercicio;
+  APP.resumoProgresso = function () {
+    var seq = calcularSequencia();
+    if (seq.dias > (perfil.recorde || 0)) { perfil.recorde = seq.dias; guardar('perfil', perfil); }
+    var est = AU.estatisticas();
+    est.push({ nivel: 'C2', nome: 'Proficiente', total: 0, feitas: 0, modulos: 0, provas: 0, atual: cfg.nivel === 'C2' });
+    return {
+      sequencia: seq.dias, recorde: perfil.recorde || seq.dias,
+      diasEstudados: Object.keys(diario).filter(diaContou).length,
+      conversas: perfil.conversas || 0, missoes: Object.keys(missoes).length,
+      aulas: est.reduce(function (t, n) { return t + n.feitas; }, 0), provas: est.reduce(function (t, n) { return t + n.provas; }, 0),
+      palavras: (perfil.palavras || []).length, niveis: est,
+      erros: (perfil.erros || []).slice().sort(function (a, b) { return b.n - a.n; }).slice(0, 5)
+    };
+  };
+  var EX = window.criarExtras(APP);
+  window.__EX = EX;
+  $('btnDicionario').onclick = function () { EX.abrirDicionario(); };
+  $('btnProgresso').onclick = function () { EX.abrirPainel(); };
+  $('btnLeituras').onclick = function () { EX.abrirLeituras(); };
+  $('btnMidia').onclick = function () { EX.abrirMidia(); };
+  $('btnDicInicio').onclick = function () { EX.abrirDicionario(); };
+  // som das respostas no chat, direto no topo
+  function renderBotaoSom() { var b = $('btnSom'); b.textContent = cfg.lerRespostas ? '🔊' : '🔇'; b.setAttribute('aria-label', cfg.lerRespostas ? 'Desligar a voz das respostas' : 'Ligar a voz das respostas'); }
+  $('btnSom').onclick = function () {
+    cfg.lerRespostas = !cfg.lerRespostas; guardar('cfg', cfg); renderBotaoSom(); preencherForm();
+    if (!cfg.lerRespostas) pararFala();
+    avisoToast(cfg.lerRespostas ? 'Respostas em voz alta: ligado' : 'Respostas em voz alta: desligado');
+  };
+  // widget da tela inicial do Android
+  function atualizarWidget() {
+    var dados = { dias: calcularSequencia().dias, contou: diaContou(hoje()), dia: hoje(), prox: AU.proxima() };
+    guardar('widget', dados).then(function () { nativo('atualizarWidget'); });
+  }
 
   /* =========================================================
      Tela Início
@@ -958,6 +992,7 @@
     barra('metaConv', ms.conversas, Number(cfg.metaConversas) || 3);
     barra('metaAtiv', ms.atividades, Number(cfg.metaAtividades) || 5);
     AU.renderCartaoInicio();
+    atualizarWidget();
     var devidos = cartoes.filter(function (c) { return c.devido <= h; }).length;
     $('cardRevisao').hidden = devidos === 0;
     $('revisaoTxt').textContent = devidos + (devidos === 1 ? ' cartão para revisar' : ' cartões para revisar');
@@ -1335,7 +1370,7 @@
   var Share = window.capacitorShare && window.capacitorShare.Share;
   function dadosBackup() {
     var c = Object.assign({}, cfg); delete c.geminiKey;
-    return Object.assign({ app: 'app-ingles', versao: VERSAO, data: new Date().toISOString(), cfg: c, historico: historico, perfil: perfil, diario: diario, cartoes: cartoes, missoes: missoes }, AU.dadosBackup());
+    return Object.assign({ app: 'app-ingles', versao: VERSAO, data: new Date().toISOString(), cfg: c, historico: historico, perfil: perfil, diario: diario, cartoes: cartoes, missoes: missoes }, AU.dadosBackup(), EX.dadosBackup());
   }
   function exportarBackup() {
     var json = JSON.stringify(dadosBackup());
@@ -1367,7 +1402,7 @@
           cfg = Object.assign({}, PADRAO, d.cfg || {}, { geminiKey: chave, onboardingFeito: true });
           historico = d.historico || []; perfil = Object.assign(perfilVazio(), d.perfil || {});
           diario = d.diario || {}; cartoes = d.cartoes || []; missoes = d.missoes || {}; atividade = null;
-          AU.restaurar(d); AU.nivelReset();
+          AU.restaurar(d); AU.nivelReset(); EX.restaurar(d);
           salvarTudo(); preencherForm(); renderChat(); renderInicio(); renderMemoria(); agendarLembretes();
           avisoToast('Backup restaurado.');
         } }
@@ -1492,6 +1527,7 @@
     var btn = $('btnRelatorio');
     btn.style.visibility = (t === 'chat' || t === 'ligacao') ? 'visible' : 'hidden';
     btn.textContent = t === 'chat' ? 'Encerrar' : 'Feedback';
+    $('btnSom').hidden = t !== 'chat'; renderBotaoSom();
     if (t === 'inicio') { renderInicio(); prepararAtividade(); }
     if (t === 'ajustes') renderMemoria();
     if (t === 'aulas') AU.render();
@@ -1502,6 +1538,7 @@
   function botaoVoltar() {
     if (!$('modal').hidden) { $('modal').hidden = true; confirmandoSaida = false; return; }
     if (AU.voltar()) return;
+    if (EX.voltar()) return;
     if (!$('telaAtividade').hidden) { fecharAtividade(); return; }
     if (!$('telaMissao').hidden) { fecharTelaMissao(); return; }
     if (!$('onboarding').hidden) { if (obPasso) { obPasso--; mostrarOb(); return; } }
@@ -1641,7 +1678,7 @@
      Início do app
      ========================================================= */
   $('versao').textContent = 'v' + VERSAO;
-  Promise.all(['cfg', 'historico', 'perfil', 'diario', 'cartoes', 'missoes', 'atividade'].map(ler).concat([AU.carregar(), checarReconhecimento()])).then(function (r) {
+  Promise.all(['cfg', 'historico', 'perfil', 'diario', 'cartoes', 'missoes', 'atividade'].map(ler).concat([AU.carregar(), EX.carregar(), checarReconhecimento()])).then(function (r) {
     if (r[0]) {
       cfg = Object.assign({}, PADRAO, r[0]);
       if (!r[0].profDefinido && cfg.professor === 'Emma') cfg.professor = '';
