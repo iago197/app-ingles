@@ -194,7 +194,13 @@ window.criarAulas = function (A) {
   /* ---------- tela cheia das aulas ---------- */
   var narracao = 0;
   function pararNarracao() { narracao++; A.pararFala(); narrando(false); }
+  var voltarPara = null;   // módulo para onde o botão voltar do celular leva
   function abrirTela() { $('telaAula').hidden = false; }
+  function voltar() {
+    if ($('telaAula').hidden) return false;
+    if (voltarPara) abrirModulo(voltarPara); else fecharTela();
+    return true;
+  }
   function fecharTela() { pararNarracao(); aoMudarNarracao = null; pararEscuta(); $('telaAula').hidden = true; render(); A.renderInicio(); }
   $('btnFecharAula').onclick = fecharTela;
   function limpar() { aoMudarNarracao = null; $('aulaCorpo').innerHTML = ''; $('aulaRodape').innerHTML = ''; $('aulaRodape').hidden = true; $('aulaProgresso').innerHTML = ''; $('aulaCorpo').scrollTop = 0; }
@@ -212,7 +218,7 @@ window.criarAulas = function (A) {
   /* ---------- módulo ---------- */
   function abrirModulo(modId) {
     var mo = moduloObj(modId); if (!mo) return;
-    pararNarracao(); abrirTela(); limpar();
+    pararNarracao(); abrirTela(); limpar(); voltarPara = null;
     var c = $('aulaCorpo'), m = mo.modulo;
     c.appendChild(el('p', 'atv-rotulo', mo.nivel.nivel + ' · Módulo ' + (mo.idx + 1)));
     c.appendChild(el('h2', 'atv-pergunta', m.titulo));
@@ -238,7 +244,7 @@ window.criarAulas = function (A) {
 
   /* ---------- aula: slides ---------- */
   function abrirAula(id) {
-    pararNarracao(); abrirTela();
+    pararNarracao(); abrirTela(); voltarPara = info(id).modulo.id;
     carregando(PRONTAS[id] || cache[id] ? 'Abrindo a aula…' : 'Preparando a aula… (só na primeira vez, leva alguns segundos)');
     obterAula(id).then(function (aula) {
       if ($('telaAula').hidden) return;
@@ -563,7 +569,7 @@ window.criarAulas = function (A) {
   }
   function abrirProva(modId) {
     var mo = moduloObj(modId); if (!mo) return;
-    pararNarracao(); abrirTela(); carregando('Preparando a prova do módulo…');
+    pararNarracao(); abrirTela(); voltarPara = modId; carregando('Preparando a prova do módulo…');
     var m = mo.modulo, ids = m.aulas.map(function (a) { return a[0]; });
     var guardados = exerciciosGuardados(ids);
     var pedido = 'Crie a prova final do módulo "' + m.titulo + '" (nível ' + mo.nivel.nivel + ') de um curso de inglês para brasileiros. Ela cobre estas aulas: ' +
@@ -607,7 +613,7 @@ window.criarAulas = function (A) {
 
   /* ---------- quiz livre ---------- */
   function abrirQuiz(tipo) {
-    pararNarracao(); abrirTela(); carregando('Preparando o quiz…');
+    pararNarracao(); abrirTela(); voltarPara = null; carregando('Preparando o quiz…');
     var c = A.cfg(), nv = nivelObj(nivelDoAluno());
     var feitas = Object.keys(prog.aulas).map(info).filter(Boolean);
     var temas;
@@ -713,7 +719,7 @@ window.criarAulas = function (A) {
 
   return {
     carregar: carregar, render: render, renderCartaoInicio: renderCartaoInicio, renderExercicio: renderExercicio,
-    abrirAula: abrirAula, abrirModulo: abrirModulo, abrirProva: abrirProva, abrirQuiz: abrirQuiz,
+    voltar: voltar, abrirAula: abrirAula, abrirModulo: abrirModulo, abrirProva: abrirProva, abrirQuiz: abrirQuiz,
     resumoAulas: resumoAulas, dadosBackup: dadosBackup, restaurar: restaurar, semelhanca: semelhanca,
     nivelReset: function () { nivelAberto = ''; }
   };

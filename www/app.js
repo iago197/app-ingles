@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSAO = '0.6';
+  var VERSAO = '0.6.1';
   var $ = function (id) { return document.getElementById(id); };
   var C = window.CONTEUDO;
 
@@ -1465,7 +1465,10 @@
   Array.prototype.forEach.call(document.querySelectorAll('.abas button'), function (b) {
     b.onclick = function () { mostrarTela(b.getAttribute('data-tela')); };
   });
-  function mostrarTela(t) {
+  var historicoTelas = [];
+  function mostrarTela(t, voltando) {
+    if (!voltando && t !== telaAtual) { historicoTelas.push(telaAtual); if (historicoTelas.length > 20) historicoTelas.shift(); }
+    if (t === 'inicio') historicoTelas = [];
     if (t !== 'chat' && grav) pararGravacao(false);
     if (t !== 'chat' && escutaChat) { escutaChat.cancelar(); escutaChat = null; fimEscutaUI(); }
     if (telaAtual === 'chat' && t !== 'chat') analisarChatPendente(true).catch(function () {});
@@ -1482,6 +1485,34 @@
     if (t === 'aulas') AU.render();
     renderFaixaMissao();
   }
+  /* botão voltar do Android: fecha o que estiver aberto, volta para a tela anterior e, no Início, pergunta antes de sair */
+  var confirmandoSaida = false;
+  function botaoVoltar() {
+    if (!$('modal').hidden) { $('modal').hidden = true; confirmandoSaida = false; return; }
+    if (AU.voltar()) return;
+    if (!$('telaAtividade').hidden) { fecharAtividade(); return; }
+    if (!$('telaMissao').hidden) { fecharTelaMissao(); return; }
+    if (!$('onboarding').hidden) { if (obPasso) { obPasso--; mostrarOb(); return; } }
+    else {
+      if (grav) { pararGravacao(false); return; }
+      if (escutaChat) { escutaChat.cancelar(); escutaChat = null; fimEscutaUI(); return; }
+      if (lig && telaAtual === 'ligacao') {
+        abrirModal('Encerrar a ligação?', 'A ligação com ' + aProf() + ' será encerrada.', [
+          { texto: 'Continuar' }, { texto: 'Encerrar', classe: 'grande', acao: desligar }]);
+        return;
+      }
+      if (telaAtual !== 'inicio') { mostrarTela(historicoTelas.pop() || 'inicio', true); return; }
+    }
+    confirmandoSaida = true;
+    abrirModal('Sair do app?', 'Seu progresso fica salvo.', [
+      { texto: 'Ficar', acao: function () { confirmandoSaida = false; } },
+      { texto: 'Sair', classe: 'grande', acao: function () { if (AppPlugin) AppPlugin.exitApp(); } }
+    ]);
+  }
+  var AppPlugin = window.capacitorApp && window.capacitorApp.App;
+  if (isNativo && AppPlugin) AppPlugin.addListener('backButton', botaoVoltar);
+  window.__botaoVoltar = botaoVoltar; // para os testes no navegador
+
   $('btnRelatorio').onclick = function () { if (telaAtual === 'ligacao') feedbackLigacao(); else encerrarConversa(); };
   $('modalFechar') && ($('modalFechar').onclick = function () { $('modal').hidden = true; });
 
