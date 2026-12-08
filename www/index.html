@@ -212,7 +212,11 @@
               <option value="1.1">Rápida</option>
             </select>
           </label>
-          <label>Voz na ligação
+          <label>Voz no chat e nas aulas (voz do celular)
+            <select name="vozChat" id="selVozChat"><option value="">Padrão do celular</option></select>
+          </label>
+          <button type="button" class="secundario" id="btnOuvirVoz">🔊 Ouvir a voz do chat</button>
+          <label>Voz na ligação (voz da IA)
             <select name="vozLive">
               <option value="Kore">Kore (feminina, firme)</option>
               <option value="Aoede">Aoede (feminina, leve)</option>
@@ -224,7 +228,8 @@
               <option value="Orus">Orus (masculina, firme)</option>
             </select>
           </label>
-          <button type="button" class="secundario" id="btnOuvirVoz">🔊 Ouvir a voz do chat</button>
+          <button type="button" class="secundario" id="btnOuvirVozLig">🔊 Ouvir a voz da ligação</button>
+          <p class="nota">O chat e as aulas usam as vozes instaladas no celular. A ligação usa as vozes da IA do Google, que são outras.</p>
           <label class="linha"><input type="checkbox" name="lerRespostas"> Ler em voz alta as respostas do chat</label>
           <h2>O que <span class="nome-prof-a">a professora</span> lembra de você</h2>
           <p class="nota">Usado para puxar assuntos de que você gosta. Toque no ✕ para apagar um item.</p>

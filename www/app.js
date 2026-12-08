@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSAO = '0.9.1';
+  var VERSAO = '0.9.2';
   var $ = function (id) { return document.getElementById(id); };
   var C = window.CONTEUDO;
 
@@ -51,7 +51,7 @@
      ========================================================= */
   var PADRAO = {
     aluno: '', nivel: 'B1', objetivos: 'conversa e viagem', interesses: '',
-    professor: '', generoProf: 'f', profDefinido: false, narrarAuto: false, tamanhoTexto: '1', tema: 'auto', dicionario: 'ia', sotaque: 'en-US', velocidade: '0.95', lerRespostas: true,
+    professor: '', generoProf: 'f', profDefinido: false, narrarAuto: false, tamanhoTexto: '1', tema: 'auto', dicionario: 'ia', vozChat: '', sotaque: 'en-US', velocidade: '0.95', lerRespostas: true,
     geminiKey: '', modeloTexto: 'gemini-3.5-flash-lite', modeloLive: 'gemini-3.8-live', vozLive: 'Kore',
     interromper: false, vivaVoz: true,
     lembreteHora: '19:00', metaConversas: 3, metaAtividades: 5,
@@ -387,11 +387,17 @@
     texto = dividirCorrecao(texto).principal.replace(/[*_#`]/g, '');
     if (!texto) return Promise.resolve();
     var rate = ritmo || Number(cfg.velocidade) || 0.95, lang = idioma || cfg.sotaque;
-    if (isNativo && TTS) return TTS.speak({ text: texto, lang: lang, rate: rate, pitch: 1.0, volume: 1.0, category: 'playback' }).catch(function () {});
+    var v = vozEscolhida(lang);
+    if (isNativo && TTS) {
+      var op = { text: texto, lang: lang, rate: rate, pitch: 1.0, volume: 1.0, category: 'playback' };
+      if (v) op.voice = v.idx;
+      return TTS.speak(op).catch(function () {});
+    }
     if (!window.speechSynthesis) return Promise.resolve();
     return new Promise(function (ok) {
       var u = new SpeechSynthesisUtterance(texto);
       u.lang = lang; u.rate = rate; u.onend = ok; u.onerror = ok;
+      if (v && v.web) { try { u.voice = v.web; } catch (e) {} }
       speechSynthesis.cancel(); speechSynthesis.speak(u);
     });
   }
@@ -403,6 +409,44 @@
       _corMarca = h.length === 6 ? [0, 2, 4].map(function (i) { return parseInt(h.substr(i, 2), 16); }).join(',') : '215,38,61';
     }
     return _corMarca;
+  }
+  /* vozes do celular para o chat e as aulas (a da ligação é outra, escolhida na IA) */
+  var vozesCelular = [];
+  function carregarVozes() {
+    var montar = function (lista, web) {
+      vozesCelular = lista.map(function (v, i) { return { idx: i, uri: v.voiceURI || v.name, lang: String(v.lang || '').replace('_', '-'), local: v.localService !== false, web: web ? v : null, nome: v.name }; })
+        .filter(function (v) { return /^en/i.test(v.lang); });
+      preencherVozes();
+    };
+    if (isNativo && TTS && TTS.getSupportedVoices) return TTS.getSupportedVoices().then(function (r) { montar((r && r.voices) || [], false); }).catch(function () {});
+    if (window.speechSynthesis) {
+      montar(speechSynthesis.getVoices(), true);
+      speechSynthesis.onvoiceschanged = function () { montar(speechSynthesis.getVoices(), true); };
+    }
+    return Promise.resolve();
+  }
+  function vozEscolhida(lang) {
+    if (!cfg.vozChat || !/^en/i.test(lang || '')) return null;
+    for (var i = 0; i < vozesCelular.length; i++) if (vozesCelular[i].uri === cfg.vozChat) return vozesCelular[i];
+    return null;
+  }
+  function preencherVozes() {
+    var sel = $('selVozChat'); if (!sel) return;
+    sel.innerHTML = '';
+    var pad = el('option', null, 'Padrão do celular'); pad.value = ''; sel.appendChild(pad);
+    var cont = { US: 0, GB: 0, outra: 0 };
+    vozesCelular.slice().sort(function (a, b) {
+      var pa = a.lang.toLowerCase() === cfg.sotaque.toLowerCase() ? 0 : 1, pb = b.lang.toLowerCase() === cfg.sotaque.toLowerCase() ? 0 : 1;
+      return pa - pb || a.lang.localeCompare(b.lang) || (b.local - a.local) || a.uri.localeCompare(b.uri);
+    }).forEach(function (v) {
+      var pais = /-US$/i.test(v.lang) ? 'US' : /-GB$/i.test(v.lang) ? 'GB' : 'outra';
+      cont[pais]++;
+      var rot = (pais === 'US' ? 'Americana' : pais === 'GB' ? 'Britânica' : 'Inglês (' + v.lang + ')') + ' ' + cont[pais] +
+        (v.web && v.nome ? ' · ' + v.nome : '') + (v.local ? '' : ' · precisa de internet');
+      var o = el('option', null, rot); o.value = v.uri; sel.appendChild(o);
+    });
+    sel.value = cfg.vozChat || '';
+    if (sel.value !== (cfg.vozChat || '')) sel.value = '';
   }
   function pararFala() {
     if (isNativo && TTS) TTS.stop().catch(function () {});
@@ -1597,7 +1641,8 @@
     });
     cfg.metaConversas = Math.max(1, Math.min(21, parseInt(cfg.metaConversas, 10) || 3));
     cfg.metaAtividades = Math.max(1, Math.min(7, parseInt(cfg.metaAtividades, 10) || 5));
-    if (ev && ev.target && ev.target.name === 'generoProf') ajustarVozPorGenero();
+    if (ev && ev.target && ev.target.name === 'generoProf') { ajustarVozPorGenero(); preencherForm(); }
+    if (ev && ev.target && (ev.target.name === 'vozChat' || ev.target.name === 'sotaque')) { if (ev.target.name === 'sotaque') preencherVozes(); setTimeout(function () { $('btnOuvirVoz').click(); }, 50); }
     if (ev && ev.target && ev.target.name === 'professor') cfg.profDefinido = true;
     if (ev && ev.target && ev.target.name === 'nivel') AU.nivelReset();
     guardar('cfg', cfg);
@@ -1707,7 +1752,7 @@
     $('formAjustes').scrollTop = 0;
   }
   Array.prototype.forEach.call(document.querySelectorAll('.ajuste-item'), function (b) {
-    b.onclick = function () { renderMemoria(); abrirGrupoAjustes(b.getAttribute('data-grupo')); };
+    b.onclick = function () { renderMemoria(); if (b.getAttribute('data-grupo') === 'professor') carregarVozes(); abrirGrupoAjustes(b.getAttribute('data-grupo')); };
   });
   Array.prototype.forEach.call(document.querySelectorAll('.ajustes-grupo'), function (d) {
     var v = el('button', 'voltar-ajustes', '‹ Ajustes'); v.type = 'button';
@@ -1718,6 +1763,55 @@
     pararFala();
     falar('Hi' + (cfg.aluno ? ' ' + cfg.aluno.split(' ')[0] : '') + '! I am ' + (cfg.professor || 'your teacher') + '. Let us practice English together!');
   };
+  // amostra da voz da ligação: uma conversa curtinha com a IA, só para ouvir a voz escolhida
+  var amostraLig = null;
+  function ouvirVozLigacao() {
+    var b = $('btnOuvirVozLig');
+    if (amostraLig) { amostraLig.fim(); return; }
+    try { precisaChave(); } catch (e) { avisoToast(e.message); return; }
+    if (lig) { avisoToast('Termine a ligação antes de testar a voz.'); return; }
+    pararFala();
+    var AC = window.AudioContext || window.webkitAudioContext, ctx = new AC({ sampleRate: 24000 });
+    var proximo = 0, terminou = false;
+    var ws = new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' + encodeURIComponent(cfg.geminiKey));
+    var fim = function (msg) {
+      if (terminou) return; terminou = true; amostraLig = null;
+      try { ws.close(); } catch (e) {}
+      setTimeout(function () { try { ctx.close(); } catch (e) {} }, Math.max(0, (proximo - ctx.currentTime) * 1000) + 300);
+      b.textContent = '🔊 Ouvir a voz da ligação';
+      if (msg) avisoToast(msg);
+    };
+    amostraLig = { fim: function () { fim(); } };
+    b.textContent = '⏳ Chamando a voz…';
+    var limite = setTimeout(function () { fim('A voz não respondeu. Tente de novo.'); }, 15000);
+    ws.onopen = function () {
+      ws.send(JSON.stringify({ setup: { model: 'models/' + cfg.modeloLive, generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.vozLive || 'Kore' } } } },
+        systemInstruction: { parts: [{ text: 'You are an English teacher. When asked, say only the requested sentence, warmly and naturally.' }] } } }));
+    };
+    ws.onmessage = function (ev) {
+      var tratar = function (txt) {
+        var m; try { m = JSON.parse(txt); } catch (e) { return; }
+        if (m.setupComplete) {
+          ws.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text: 'Say exactly: "Hi' + (cfg.aluno ? ' ' + cfg.aluno.split(' ')[0] : '') + '! I\'m ' + (cfg.professor || 'your teacher') + '. This is how I sound on our calls."' }] }], turnComplete: true } }));
+          b.textContent = '⏹ Parar';
+          return;
+        }
+        var sc = m.serverContent; if (!sc) return;
+        (sc.modelTurn && sc.modelTurn.parts || []).forEach(function (p) {
+          if (!p.inlineData || !p.inlineData.data) return;
+          var bytes = bytesDeB64(p.inlineData.data), n = bytes.length >> 1, dv = new DataView(bytes.buffer), buf = ctx.createBuffer(1, n, 24000), ch = buf.getChannelData(0);
+          for (var i = 0; i < n; i++) ch[i] = dv.getInt16(i * 2, true) / 32768;
+          var src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+          proximo = Math.max(proximo, ctx.currentTime + 0.05); src.start(proximo); proximo += buf.duration;
+        });
+        if (sc.turnComplete) { clearTimeout(limite); setTimeout(function () { fim(); }, Math.max(0, (proximo - ctx.currentTime) * 1000)); }
+      };
+      if (typeof ev.data === 'string') tratar(ev.data); else if (ev.data && ev.data.text) ev.data.text().then(tratar);
+    };
+    ws.onerror = function () { clearTimeout(limite); fim('Não consegui testar a voz agora.'); };
+    ws.onclose = function (ev) { clearTimeout(limite); if (!terminou) fim(ev.code === 1000 ? '' : 'A IA recusou o teste (' + (ev.reason || ev.code) + ').'); };
+  }
+  $('btnOuvirVozLig').onclick = ouvirVozLigacao;
   // botão de tema no topo: alterna entre claro e escuro
   function renderBotaoTema() {
     var escuro = document.documentElement.getAttribute('data-tema') === 'escuro';
@@ -1743,7 +1837,7 @@
      Início do app
      ========================================================= */
   $('versao').textContent = 'v' + VERSAO;
-  Promise.all(['cfg', 'historico', 'perfil', 'diario', 'cartoes', 'missoes', 'atividade'].map(ler).concat([AU.carregar(), EX.carregar(), checarReconhecimento()])).then(function (r) {
+  Promise.all(['cfg', 'historico', 'perfil', 'diario', 'cartoes', 'missoes', 'atividade'].map(ler).concat([AU.carregar(), EX.carregar(), checarReconhecimento(), carregarVozes()])).then(function (r) {
     if (r[0]) {
       cfg = Object.assign({}, PADRAO, r[0]);
       if (!r[0].profDefinido && cfg.professor === 'Emma') cfg.professor = '';
