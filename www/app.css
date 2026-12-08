@@ -387,3 +387,21 @@ html[data-tema="escuro"] { color-scheme: dark; }
 .ajustes-grupo { display: flex; flex-direction: column; gap: 12px; }
 .ajustes-grupo[hidden], .ajustes-menu[hidden] { display: none !important; }
 .voltar-ajustes { align-self: flex-start; border: 0; background: none; color: var(--cor); font-weight: 600; padding: 4px 0; width: auto; font-size: 15px; }
+/* chave de tema: esquerda claro, direita escuro; ícones na cor do texto */
+.chave-tema { position: relative; width: 58px; height: 30px; flex: none; border-radius: 15px; border: 1px solid var(--borda); background: var(--fundo); color: var(--suave); padding: 0; margin: 0 6px; cursor: pointer; }
+.ct-ic { position: absolute; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); z-index: 1; display: block; transition: color .2s; }
+.ct-ic svg { width: 16px; height: 16px; display: block; }
+.ct-sol { left: 7px; }
+.ct-lua { right: 7px; }
+.ct-bola { position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 50%; background: var(--cartao); border: 1px solid var(--borda); box-shadow: 0 1px 3px rgba(0,0,0,.18); transition: transform .2s; }
+.chave-tema[aria-checked="true"] .ct-bola { transform: translateX(28px); }
+.chave-tema[aria-checked="false"] .ct-sol, .chave-tema[aria-checked="true"] .ct-lua { color: var(--texto); }
+.icone-mono { color: var(--texto); display: flex; align-items: center; }
+.icone-mono svg { width: 22px; height: 22px; display: block; }
+.marca { min-width: 0; flex: 1; }
+.marca > div { min-width: 0; }
+.marca strong, .marca small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topo-acoes { flex: none; }
+.feedback[hidden] { display: none !important; }
+.marca small { display: block; }
+.chave-tema { margin: 0 2px; }

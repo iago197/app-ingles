@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSAO = '0.9';
+  var VERSAO = '0.9.1';
   var $ = function (id) { return document.getElementById(id); };
   var C = window.CONTEUDO;
 
@@ -951,7 +951,8 @@
   $('btnMidia').onclick = function () { EX.abrirMidia(); };
   $('btnDicInicio').onclick = function () { EX.abrirDicionario(); };
   // som das respostas no chat, direto no topo
-  function renderBotaoSom() { var b = $('btnSom'); b.textContent = cfg.lerRespostas ? '🔊' : '🔇'; b.setAttribute('aria-label', cfg.lerRespostas ? 'Desligar a voz das respostas' : 'Ligar a voz das respostas'); }
+  var ICONE_SOM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/>';
+  function renderBotaoSom() { var b = $('btnSom'); b.innerHTML = ICONE_SOM + (cfg.lerRespostas ? '<path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>' : '<path d="M17 9l5 6M22 9l-5 6"/>') + '</svg>'; b.setAttribute('aria-label', cfg.lerRespostas ? 'Desligar a voz das respostas' : 'Ligar a voz das respostas'); }
   $('btnSom').onclick = function () {
     cfg.lerRespostas = !cfg.lerRespostas; guardar('cfg', cfg); renderBotaoSom(); preencherForm();
     if (!cfg.lerRespostas) pararFala();
@@ -1534,7 +1535,7 @@
     $('tituloTela').textContent = t === 'chat' ? (cfg.professor || (ehProfessor() ? 'Professor' : 'Professora')) : TITULOS[t][0];
     $('subTitulo').textContent = TITULOS[t][1];
     var btn = $('btnRelatorio');
-    btn.style.visibility = (t === 'chat' || t === 'ligacao') ? 'visible' : 'hidden';
+    btn.hidden = !(t === 'chat' || t === 'ligacao');
     btn.textContent = t === 'chat' ? 'Encerrar' : 'Feedback';
     $('btnSom').hidden = t !== 'chat'; renderBotaoSom();
     if (t === 'inicio') { renderInicio(); prepararAtividade(); }
@@ -1720,8 +1721,7 @@
   // botão de tema no topo: alterna entre claro e escuro
   function renderBotaoTema() {
     var escuro = document.documentElement.getAttribute('data-tema') === 'escuro';
-    $('btnTema').textContent = escuro ? '☀️' : '🌙';
-    $('btnTema').setAttribute('aria-label', escuro ? 'Mudar para o tema claro' : 'Mudar para o tema escuro');
+    $('btnTema').setAttribute('aria-checked', escuro ? 'true' : 'false');
   }
   $('btnTema').onclick = function () {
     cfg.tema = document.documentElement.getAttribute('data-tema') === 'escuro' ? 'claro' : 'escuro';
