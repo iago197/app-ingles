@@ -1,11 +1,11 @@
-/* App de Inglês — fase 1
+/* App de Inglês — fase 1 (v0.5: aulas em módulos, provas, quiz)
    Início (check-in, sequência, metas, atividade diária, missões), chat (texto e áudio),
    ligação ao vivo com viva-voz, memória da professora, lembretes e backup.
    IA: Google Gemini (chat, áudio e análises) e Gemini Live (ligação). */
 (function () {
   'use strict';
 
-  var VERSAO = '0.4';
+  var VERSAO = '0.5';
   var $ = function (id) { return document.getElementById(id); };
   var C = window.CONTEUDO;
 
@@ -40,13 +40,18 @@
   function somarDias(s, n) { var d = deStr(s); d.setDate(d.getDate() + n); return dataStr(d); }
   function inicioSemana(s) { var d = deStr(s); var dia = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dia); return dataStr(d); } // segunda
   function diasEntre(a, b) { return Math.round((deStr(b) - deStr(a)) / 86400000); }
+  function maiuscula(t) { t = String(t || ''); return t.charAt(0).toUpperCase() + t.slice(1); }
+  // nome da professora (ou do professor), que a própria aluna escolhe
+  function ehProfessor() { return cfg.generoProf === 'm'; }
+  function nomeProf() { return cfg.professor || (ehProfessor() ? 'O professor' : 'A professora'); }
+  function aProf() { return cfg.professor ? (ehProfessor() ? 'o ' : 'a ') + cfg.professor : (ehProfessor() ? 'o professor' : 'a professora'); }
 
   /* =========================================================
      Estado
      ========================================================= */
   var PADRAO = {
     aluno: '', nivel: 'B1', objetivos: 'conversa e viagem', interesses: '',
-    professor: 'Emma', sotaque: 'en-US', velocidade: '0.95', lerRespostas: true,
+    professor: '', generoProf: 'f', profDefinido: false, narrarAulas: true, sotaque: 'en-US', velocidade: '0.95', lerRespostas: true,
     geminiKey: '', modeloTexto: 'gemini-3.5-flash-lite', modeloLive: 'gemini-3.8-live', vozLive: 'Kore',
     interromper: false, vivaVoz: true,
     lembreteHora: '19:00', metaConversas: 3, metaAtividades: 5,
@@ -60,7 +65,8 @@
   var missoes = {};              // id: 'AAAA-MM-DD' quando concluída
   var atividade = null;          // atividade do dia
   var transcricaoLigacao = [];
-  var sessao = { falas: 0, contou: false, ultimo: 0, falasMissao: 0 };
+  var missaoFeitaNaLigacao = false;
+  var sessao = { falas: 0, contou: false, ultimo: 0, falasMissao: 0, exprUsadas: {} };
 
   function perfilVazio() {
     return { erros: [], palavras: [], assuntos: [], gostos: [], conversas: 0, processadoAte: 0, nivelSugerido: '', conversasDesdeNivel: 0 };
@@ -82,7 +88,7 @@
     if (!diario[s]) diario[s] = { falas: 0, conversas: 0, atividade: false };
     return diario[s];
   }
-  function diaContou(s) { var d = diario[s]; return !!(d && (d.atividade || d.falas >= 5)); }
+  function diaContou(s) { var d = diario[s]; return !!(d && (d.atividade || d.aula || d.falas >= 5)); }
 
   /* =========================================================
      A professora (prompt, memória e missões)
@@ -111,7 +117,7 @@
   function promptProfessor(modo) {
     var nome = cfg.aluno ? cfg.aluno : 'the student';
     var p = [
-      'You are ' + (cfg.professor || 'Emma') + ', a warm, patient and fun English teacher for a Brazilian student.',
+      'You are ' + (cfg.professor ? cfg.professor + ', ' : '') + 'a warm, patient and fun English teacher for a Brazilian student' + (ehProfessor() ? ' (you are a man).' : ' (you are a woman).'),
       'Student: ' + nome + '. Level: ' + (NIVEIS[cfg.nivel] || NIVEIS.B1) + '. Goals: ' + (cfg.objetivos || 'conversation and travel') + '.',
       cfg.interesses ? 'Topics the student enjoys: ' + cfg.interesses + '.' : '',
       'Use ' + (cfg.sotaque === 'en-GB' ? 'British' : 'American') + ' English.',
@@ -119,15 +125,19 @@
       'Adapt your vocabulary and sentence length to their level: mostly words they know, plus one or two useful new expressions.',
       'Keep each reply short (2 to 4 sentences) and end with a natural follow-up question, so the student talks more than you.',
       'If the student writes or speaks in Portuguese, help them say it in English and invite them to try.',
-      'Use Portuguese only for short explanations when the student is clearly stuck.',
-      resumoMemoria()
+      (cfg.nivel === 'A1' || cfg.nivel === 'A2')
+        ? 'This student is a BEGINNER. Use very short, simple sentences and the most common words. Explain in Portuguese whenever it helps, give the Portuguese meaning of new words in parentheses, and praise every attempt. Never overwhelm the student.'
+        : 'Use Portuguese only for short explanations when the student is clearly stuck.',
+      resumoMemoria(),
+      AU.resumoAulas()
     ];
     var m = cfg.missaoAtiva ? missaoPorId(cfg.missaoAtiva) : null;
     if (m) {
       p.push('ROLE-PLAY MISSION "' + m.titulo + '": you play ' + m.papel + '. Goal for the student (in Portuguese): ' + m.objetivo +
         ' Stay in character and keep the scene realistic. Give the student chances to use these expressions: ' +
         m.expressoes.map(function (e) { return e[0]; }).join(' | ') +
-        '. When the student has reached the goal, congratulate them and say the mission is complete.');
+        '. Keep the scene moving: do not stretch it. When the student has reached the goal (usually after 6 to 10 exchanges), or if they say they want to stop, close the scene naturally in character and congratulate them in one short sentence.' +
+        (modo === 'ligacao' ? ' At that moment say exactly the words "Mission complete!".' : ' At that moment add a last line with exactly [MISSION_COMPLETE]. Never write that tag before the goal is reached.'));
     }
     if (modo === 'ligacao') {
       p.push('This is a live phone call. Do not use lists, emojis or formatting. Correct mistakes gently and briefly inside your answer, like "By the way, we say ...", then move on. Speak clearly and at a ' + (Number(cfg.velocidade) < 0.9 ? 'slow' : 'natural') + ' pace. ' +
@@ -319,15 +329,17 @@
     if (sessao.falas >= 5 && !sessao.contou) { sessao.contou = true; d.conversas++; }
     if (cfg.missaoAtiva) {
       sessao.falasMissao += n;
-      if (sessao.falasMissao >= 6 && !missoes[cfg.missaoAtiva]) {
-        missoes[cfg.missaoAtiva] = hoje(); guardar('missoes', missoes);
-        var m = missaoPorId(cfg.missaoAtiva);
-        avisoToast('Missão concluída: ' + (m ? m.titulo : '') + ' ✓');
-      }
+      if (sessao.falasMissao === 12) avisoToast('A cena já rendeu bastante. Toque em "Concluir" quando quiser encerrar a missão.');
     }
     guardar('diario', diario);
     if (!contavaAntes && diaContou(hoje())) diaQueContou();
     renderInicio();
+  }
+  // aula, prova ou quiz feitos contam o dia
+  function registrarEstudo() {
+    var contavaAntes = diaContou(hoje());
+    diaDe(hoje()).aula = true; guardar('diario', diario);
+    if (!contavaAntes) diaQueContou();
   }
   function diaQueContou() {
     avisoToast('🔥 Dia contou! Sequência de ' + calcularSequencia().dias + ' dia(s).');
@@ -371,10 +383,10 @@
     if (!m) return { principal: texto || '', correcao: '' };
     return { principal: texto.slice(0, m.index).trim(), correcao: m[1].trim() };
   }
-  function falar(texto, idioma) {
+  function falar(texto, idioma, ritmo) {
     texto = dividirCorrecao(texto).principal.replace(/[*_#`]/g, '');
     if (!texto) return Promise.resolve();
-    var rate = Number(cfg.velocidade) || 0.95, lang = idioma || cfg.sotaque;
+    var rate = ritmo || Number(cfg.velocidade) || 0.95, lang = idioma || cfg.sotaque;
     if (isNativo && TTS) return TTS.speak({ text: texto, lang: lang, rate: rate, pitch: 1.0, volume: 1.0, category: 'playback' }).catch(function () {});
     if (!window.speechSynthesis) return Promise.resolve();
     return new Promise(function (ok) {
@@ -437,7 +449,7 @@
   function renderChat() {
     var c = $('chat');
     c.innerHTML = '';
-    if (!historico.length) bolha(c, 'sistema', 'Diga oi para ' + (cfg.professor || 'Emma') + ' e escolha qualquer assunto. Escreva ou toque no 🎤 para mandar um áudio.');
+    if (!historico.length) bolha(c, 'sistema', 'Diga oi para ' + aProf() + ' e escolha qualquer assunto. Escreva ou toque no 🎤 para mandar um áudio.');
     historico.forEach(function (m) {
       if (m.role === 'marco') bolha(c, 'sistema', m.content);
       else bolha(c, m.role === 'user' ? 'aluno' : 'prof', m.content, m.audio ? 'audio' : '');
@@ -445,22 +457,28 @@
     renderFaixaMissao();
   }
   function conversaParaIA() { return historico.filter(function (m) { return m.role !== 'marco'; }); }
+  var MARCA_MISSAO = /\[\s*MISSION[_ ]COMPLETE\s*\]/gi;
   function registrarResposta(resp, falarAgora) {
+    var fimMissao = MARCA_MISSAO.test(resp);
+    MARCA_MISSAO.lastIndex = 0;
+    resp = resp.replace(MARCA_MISSAO, '').replace(/\n{3,}/g, '\n\n').trim();
     historico.push({ role: 'assistant', content: resp });
     salvarHistorico();
     bolha($('chat'), 'prof', resp);
-    if (falarAgora) return falar(resp);
-    return Promise.resolve();
+    var fala = falarAgora ? falar(resp) : Promise.resolve();
+    if (fimMissao && cfg.missaoAtiva && sessao.falasMissao >= 2) fala.then(function () { concluirMissao(true); });
+    return fala;
   }
-  function enviarTexto(texto) {
+  function enviarTexto(texto, deVoz) {
     texto = (texto || '').trim();
     if (!texto || ocupado) return Promise.resolve();
     try { precisaChave(); } catch (e) { bolha($('chat'), 'erro', e.message); return Promise.resolve(); }
     ocupado = true;
-    historico.push({ role: 'user', content: texto });
-    bolha($('chat'), 'aluno', texto);
+    historico.push(deVoz ? { role: 'user', content: texto, audio: true } : { role: 'user', content: texto });
+    bolha($('chat'), 'aluno', texto, deVoz ? 'audio' : '');
     registrarFalaAluna(1);
-    var dig = bolha($('chat'), 'sistema', (cfg.professor || 'Emma') + ' está escrevendo…', 'digitando');
+    marcarExpressoes(texto);
+    var dig = bolha($('chat'), 'sistema', nomeProf() + ' está escrevendo…', 'digitando');
     return responder(conversaParaIA()).then(function (resp) {
       dig.remove();
       return registrarResposta(resp, cfg.lerRespostas);
@@ -471,13 +489,14 @@
   }
   function enviarAudio(wav, falarAgora) {
     ocupado = true;
-    var aviso = bolha($('chat'), 'sistema', (cfg.professor || 'Emma') + ' está ouvindo seu áudio…', 'digitando');
+    var aviso = bolha($('chat'), 'sistema', nomeProf() + ' está ouvindo seu áudio…', 'digitando');
     return responderAudio(conversaParaIA(), wav).then(function (res) {
       aviso.remove();
       if (!res.transcricao) { bolha($('chat'), 'erro', 'Não entendi o áudio. Tente de novo, um pouco mais perto do microfone.'); return; }
       historico.push({ role: 'user', content: res.transcricao, audio: true });
       bolha($('chat'), 'aluno', res.transcricao, 'audio');
       registrarFalaAluna(1);
+      marcarExpressoes(res.transcricao);
       if (res.resposta) return registrarResposta(res.resposta, falarAgora);
     }).catch(function (e) {
       aviso.remove();
@@ -528,11 +547,8 @@
     if (r.segundos < 0.6) { bolha($('chat'), 'erro', 'Áudio muito curto. Toque no 🎤, fale e toque de novo para enviar.'); return; }
     enviarAudio(r.wav, cfg.lerRespostas);
   }
-  $('btnMicChat').onclick = function () {
-    if (grav) { pararGravacao(true); return; }
-    if (ocupado) return;
-    try { precisaChave(); } catch (e) { bolha($('chat'), 'erro', e.message); return; }
-    pararFala();
+  // reserva: grava e manda o áudio para o Gemini transcrever (quando o celular não tem reconhecimento de fala)
+  function gravarParaGemini() {
     pedirMicrofone().then(function (stream) {
       var AC = window.AudioContext || window.webkitAudioContext;
       var ctx = new AC();
@@ -553,13 +569,88 @@
         if (t > 90000) pararGravacao(true);
       }, 250);
     }).catch(function (e) { bolha($('chat'), 'erro', e.message); });
+  }
+
+  /* reconhecimento de fala do próprio Android: rápido, mostra o texto enquanto a aluna fala */
+  var SR = window.capacitorSpeechRecognition && window.capacitorSpeechRecognition.SpeechRecognition;
+  var srDisponivel = false;
+  function checarReconhecimento() {
+    if (!isNativo || !SR) return Promise.resolve(false);
+    return SR.available().then(function (r) { srDisponivel = !!(r && r.available); return srDisponivel; })
+      .catch(function () { srDisponivel = false; return false; });
+  }
+  function temReconhecimento() { return srDisponivel; }
+  function reconhecer(op) {
+    var texto = '', acabou = false, parou = false, ouvintes = [], tFim = null;
+    var terminar = function (erro) {
+      if (acabou) return; acabou = true;
+      clearTimeout(tFim); clearTimeout(tNada);
+      ouvintes.forEach(function (h) { try { h.remove(); } catch (e) {} });
+      SR.stop().catch(function () {});
+      op.fim(texto.trim(), erro);
+    };
+    var agendarFim = function () { clearTimeout(tFim); tFim = setTimeout(function () { terminar(); }, 1300); };
+    var tNada = setTimeout(function () { if (!texto) terminar(); }, 9000);
+    SR.checkPermissions()
+      .then(function (p) { return p.speechRecognition === 'granted' ? p : SR.requestPermissions(); })
+      .then(function (p) {
+        if (p.speechRecognition !== 'granted') throw new Error('Permita o microfone para o app entender sua fala.');
+        return Promise.all([
+          SR.addListener('partialResults', function (d) {
+            var t = d && d.matches && d.matches[0];
+            if (!t || acabou) return;
+            texto = t; if (op.parcial) op.parcial(t);
+            if (parou) agendarFim();
+          }),
+          SR.addListener('listeningState', function (d) { if (d && d.status === 'stopped') { parou = true; agendarFim(); } })
+        ]);
+      })
+      .then(function (hs) { ouvintes = hs; if (acabou) return; return SR.start({ language: op.idioma || 'en-US', maxResults: 1, partialResults: true, popup: false }); })
+      .catch(function (e) { terminar(e && e.message ? (/permit/i.test(e.message) ? e.message : 'Não consegui ouvir: ' + e.message) : 'Não consegui ouvir.'); });
+    return {
+      parar: function () { if (acabou) return; parou = true; SR.stop().catch(function () {}); agendarFim(); },
+      cancelar: function () { op.fim = function () {}; terminar(); }
+    };
+  }
+  var escutaChat = null, idiomaVoz = 'en';
+  function mostrarEscuta(t) {
+    var a = $('avisoGravando'); a.hidden = false; a.innerHTML = '';
+    a.appendChild(el('span', 'escuta-txt', t || (idiomaVoz === 'pt' ? 'Ouvindo em português…' : 'Ouvindo… fale em inglês') + ' · toque no 🎤 para enviar'));
+    var troca = el('button', 'escuta-btn', idiomaVoz === 'pt' ? '🇺🇸 Inglês' : '🇧🇷 Português');
+    troca.onclick = function () { idiomaVoz = idiomaVoz === 'pt' ? 'en' : 'pt'; if (escutaChat) escutaChat.cancelar(); escutaChat = null; comecarEscutaChat(); };
+    var canc = el('button', 'escuta-btn', 'Cancelar');
+    canc.onclick = function () { if (escutaChat) escutaChat.cancelar(); escutaChat = null; fimEscutaUI(); };
+    a.appendChild(troca); a.appendChild(canc);
+  }
+  function fimEscutaUI() { $('btnMicChat').classList.remove('ativo'); $('avisoGravando').hidden = true; }
+  function comecarEscutaChat() {
+    pararFala();
+    $('btnMicChat').classList.add('ativo');
+    mostrarEscuta();
+    escutaChat = reconhecer({
+      idioma: idiomaVoz === 'pt' ? 'pt-BR' : cfg.sotaque,
+      parcial: function (t) { mostrarEscuta('“' + t + '”'); },
+      fim: function (t, erro) {
+        escutaChat = null; fimEscutaUI();
+        if (t) enviarTexto(t, true);
+        else bolha($('chat'), 'erro', erro || 'Não ouvi nada. Toque no 🎤 e fale; o texto aparece enquanto você fala.');
+      }
+    });
+  }
+  $('btnMicChat').onclick = function () {
+    if (grav) { pararGravacao(true); return; }
+    if (escutaChat) { escutaChat.parar(); return; }
+    if (ocupado) return;
+    try { precisaChave(); } catch (e) { bolha($('chat'), 'erro', e.message); return; }
+    pararFala();
+    if (temReconhecimento()) comecarEscutaChat(); else gravarParaGemini();
   };
 
   /* encerrar a conversa: feedback + memória */
   function encerrarConversa() {
     var novas = historico.slice(perfil.processadoAte).filter(function (m) { return m.role === 'user'; }).length;
     if (novas < 2) {
-      abrirModal('Feedback da conversa', 'Converse um pouco mais (pelo menos duas falas suas desde o último feedback) para a ' + (cfg.professor || 'Emma') + ' analisar.');
+      abrirModal('Feedback da conversa', 'Converse um pouco mais (pelo menos duas falas suas desde o último feedback) para ' + aProf() + ' analisar.');
       return;
     }
     abrirModal('Feedback da conversa', 'Analisando a conversa…');
@@ -580,15 +671,45 @@
     ['faixaMissao', 'faixaMissaoLig'].forEach(function (id) {
       var f = $(id);
       f.hidden = !m;
-      if (m) f.querySelector('span').textContent = m.icone + ' Missão: ' + m.titulo + (missoes[m.id] ? ' ✓' : '');
+      if (m) f.querySelector('span').textContent = m.icone + ' ' + m.titulo + ' · expressões ' + Object.keys(sessao.exprUsadas).length + '/' + m.expressoes.length;
     });
+  }
+  // conta as expressões da cena que a aluna já usou (basta usar a maior parte das palavras)
+  function marcarExpressoes(texto) {
+    var m = cfg.missaoAtiva ? missaoPorId(cfg.missaoAtiva) : null;
+    if (!m) return;
+    var dito = ' ' + normal(texto) + ' ';
+    m.expressoes.forEach(function (e, k) {
+      if (sessao.exprUsadas[k]) return;
+      var pal = normal(e[0]).split(' ').filter(function (p) { return p.length > 2; });
+      if (!pal.length) return;
+      var ok = pal.filter(function (p) { return dito.indexOf(' ' + p + ' ') >= 0; }).length;
+      if (ok / pal.length >= 0.7) { sessao.exprUsadas[k] = true; avisoToast('✓ Usou: ' + e[0]); }
+    });
+    renderFaixaMissao();
+  }
+  function concluirMissao(noChat) {
+    var m = missaoPorId(cfg.missaoAtiva);
+    if (!m) return;
+    var primeira = !missoes[m.id];
+    missoes[m.id] = hoje(); guardar('missoes', missoes);
+    var usadas = Object.keys(sessao.exprUsadas).length;
+    if (noChat) { historico.push({ role: 'marco', content: '🏁 Missão concluída: ' + m.titulo }); salvarHistorico(); }
+    sairMissao(true);
+    if (noChat) renderChat();
+    abrirModal('🏁 Missão concluída!', m.titulo + (primeira ? ' entrou para as suas missões feitas.' : ' foi praticada de novo.') +
+      ' Você usou ' + usadas + ' de ' + m.expressoes.length + ' expressões da cena.', [
+      { texto: 'Continuar conversando' },
+      { texto: 'Ver feedback', classe: 'grande', acao: function () { if (noChat) encerrarConversa(); else feedbackLigacao(); } }
+    ]);
   }
   function abrirMissao(id) {
     var m = missaoPorId(id);
     if (!m) return;
     $('missaoTitulo').textContent = m.icone + ' ' + m.titulo;
     $('missaoObjetivo').textContent = m.objetivo;
-    $('missaoStatus').textContent = missoes[id] ? 'Concluída em ' + deStr(missoes[id]).toLocaleDateString('pt-BR') + '. Dá para praticar de novo.' : 'Missão concluída quando você fizer pelo menos 6 falas na cena.';
+    $('missaoStatus').textContent = (missoes[id] ? 'Concluída em ' + deStr(missoes[id]).toLocaleDateString('pt-BR') + '. Dá para praticar de novo. ' : '') +
+      'A cena termina quando você alcançar o objetivo: ' + aProf() + ' avisa. Você também pode tocar em "Concluir" a qualquer momento.';
     var lista = $('missaoExpressoes'); lista.innerHTML = '';
     m.expressoes.forEach(function (e) {
       var li = el('li', 'expr');
@@ -608,14 +729,14 @@
     try { precisaChave(); } catch (e) { avisoToast(e.message); mostrarTela('ajustes'); return; }
     var m = missaoPorId(id);
     cfg.missaoAtiva = id; guardar('cfg', cfg);
-    sessao.falasMissao = 0;
+    sessao.falasMissao = 0; sessao.exprUsadas = {};
     renderFaixaMissao();
     if (onde === 'ligacao') { mostrarTela('ligacao'); return; }
     mostrarTela('chat');
     historico.push({ role: 'marco', content: m.icone + ' Missão começou: ' + m.titulo });
     salvarHistorico(); renderChat();
     ocupado = true;
-    var dig = bolha($('chat'), 'sistema', (cfg.professor || 'Emma') + ' está preparando a cena…', 'digitando');
+    var dig = bolha($('chat'), 'sistema', nomeProf() + ' está preparando a cena…', 'digitando');
     responder(conversaParaIA(), 'Start the role-play scene now, in character, with one short line.').then(function (resp) {
       dig.remove(); return registrarResposta(resp, cfg.lerRespostas);
     }).catch(function (e) { dig.remove(); bolha($('chat'), 'erro', e.message); })
@@ -627,7 +748,9 @@
     if (m && !silencioso) { historico.push({ role: 'marco', content: 'Missão encerrada: ' + m.titulo }); salvarHistorico(); renderChat(); }
     renderFaixaMissao(); renderInicio();
   }
-  $('btnSairMissao').onclick = function () { sairMissao(false); };
+  $('btnSairMissao').onclick = function () {
+    if (sessao.falasMissao >= 3) concluirMissao(true); else sairMissao(false);
+  };
   $('btnSairMissaoLig').onclick = function () { if (!lig) sairMissao(true); };
 
   /* =========================================================
@@ -697,7 +820,7 @@
       var etapas = a.questoes.map(function (q) { return { tipo: 'questao', q: q }; });
       etapas.push({ tipo: 'cartao', c: a.cartao });
       etapas.push({ tipo: 'curiosidade', t: a.curiosidade });
-      passo = { modo: 'atividade', etapas: etapas, i: 0, acertos: 0 };
+      passo = { modo: 'atividade', etapas: etapas, i: 0, acertos: 0, questoes: a.questoes.length };
       mostrarEtapa();
     });
   }
@@ -722,29 +845,11 @@
     progresso();
     var e = passo.etapas[passo.i];
     if (e.tipo === 'questao') {
-      area.appendChild(el('p', 'atv-rotulo', 'Questão ' + (passo.i + 1) + ' de 3'));
-      area.appendChild(el('h2', 'atv-pergunta', e.q.pergunta));
-      var lista = el('div', 'atv-opcoes');
-      var resp = el('div', 'atv-resposta'); resp.hidden = true;
-      e.q.opcoes.forEach(function (o, k) {
-        var b = el('button', 'atv-opcao', o);
-        b.onclick = function () {
-          Array.prototype.forEach.call(lista.children, function (x, j) {
-            x.disabled = true;
-            if (j === e.q.correta) x.classList.add('certa');
-          });
-          var acertou = k === e.q.correta;
-          if (!acertou) b.classList.add('errada'); else passo.acertos++;
-          resp.hidden = false;
-          resp.innerHTML = '';
-          resp.appendChild(el('strong', null, acertou ? 'Isso mesmo!' : 'Quase!'));
-          resp.appendChild(el('p', null, e.q.explicacao || ''));
-          var seg = el('button', 'grande', 'Continuar'); seg.onclick = proximaEtapa;
-          resp.appendChild(seg);
-        };
-        lista.appendChild(b);
+      area.appendChild(el('p', 'atv-rotulo', 'Questão ' + (passo.i + 1) + ' de ' + passo.questoes));
+      AU.renderExercicio(area, { tipo: 'escolha', enunciado: e.q.pergunta, opcoes: e.q.opcoes, correta: e.q.correta, explicacao: e.q.explicacao }, function (acertou) {
+        if (acertou) passo.acertos++;
+        proximaEtapa();
       });
-      area.appendChild(lista); area.appendChild(resp);
     } else if (e.tipo === 'cartao') {
       area.appendChild(el('p', 'atv-rotulo', passo.modo === 'revisao' ? 'Cartão ' + (passo.i + 1) + ' de ' + passo.etapas.length : 'Cartão de memorização'));
       var cart = el('div', 'cartao');
@@ -788,7 +893,9 @@
       diaDe(hoje()).atividade = true; guardar('diario', diario);
       area.appendChild(el('div', 'atv-fim-emoji', '🎉'));
       area.appendChild(el('h2', 'atv-pergunta', 'Atividade concluída!'));
-      area.appendChild(el('p', null, 'Você acertou ' + passo.acertos + ' de ' + passo.etapas.length + '. ' + (contavaAntes ? '' : 'Seu dia contou para a sequência.')));
+      // só questões e o cartão valem ponto; a curiosidade é só leitura
+      var valem = passo.etapas.filter(function (x) { return x.tipo !== 'curiosidade'; }).length;
+      area.appendChild(el('p', null, 'Você acertou ' + passo.acertos + ' de ' + valem + '. ' + (contavaAntes ? '' : 'Seu dia contou para a sequência.')));
       if (!contavaAntes) diaQueContou();
     } else {
       area.appendChild(el('div', 'atv-fim-emoji', '🧠'));
@@ -798,6 +905,20 @@
     var b = el('button', 'grande', 'Voltar ao início'); b.onclick = fecharAtividade;
     area.appendChild(b);
   }
+
+  /* =========================================================
+     Aulas (aulas.js)
+     ========================================================= */
+  var APP = {
+    el: el, guardar: guardar, ler: ler, hoje: hoje, embaralhar: embaralhar, normal: normal,
+    cfg: function () { return cfg; }, perfil: function () { return perfil; },
+    geminiJson: geminiJson, temIA: function () { return !!cfg.geminiKey && navigator.onLine !== false; },
+    falar: falar, pararFala: pararFala, reconhecer: reconhecer, temReconhecimento: temReconhecimento,
+    avisoToast: avisoToast, abrirModal: abrirModal, renderInicio: function () { renderInicio(); },
+    novoCartao: function (f, v, t) { novoCartao(f, v, t); guardar('cartoes', cartoes); }, registrarEstudo: registrarEstudo,
+    comProf: aProf, questoesBanco: function () { return C.questoes; }
+  };
+  var AU = window.criarAulas(APP);
 
   /* =========================================================
      Tela Início
@@ -819,19 +940,20 @@
     var contou = diaContou(h), d = diario[h] || { falas: 0 };
     $('checkin').classList.toggle('feito', contou);
     $('checkinIcone').textContent = contou ? '✓' : Math.min(5, d.falas) + '/5';
-    $('checkinTxt').textContent = contou ? 'Dia contou!' : 'Faça a atividade de 5 minutos ou 5 falas com a ' + (cfg.professor || 'Emma');
+    $('checkinTxt').textContent = contou ? 'Dia contou!' : 'Faça a atividade, uma aula ou 5 falas com ' + aProf();
     var aFeita = atividade && atividade.data === h && atividade.feita;
     $('atvStatus').textContent = aFeita ? 'Feita hoje ✓' : '3 questões, 1 cartão e 1 curiosidade';
     $('btnAtividade').textContent = aFeita ? 'Refazer' : 'Começar';
     var ms = metasSemana();
     barra('metaConv', ms.conversas, Number(cfg.metaConversas) || 3);
     barra('metaAtiv', ms.atividades, Number(cfg.metaAtividades) || 5);
+    AU.renderCartaoInicio();
     var devidos = cartoes.filter(function (c) { return c.devido <= h; }).length;
     $('cardRevisao').hidden = devidos === 0;
     $('revisaoTxt').textContent = devidos + (devidos === 1 ? ' cartão para revisar' : ' cartões para revisar');
     // avisos
     $('avisoNivel').hidden = !perfil.nivelSugerido;
-    if (perfil.nivelSugerido) $('avisoNivelTxt').textContent = 'A ' + (cfg.professor || 'Emma') + ' acha que você já está no nível ' + perfil.nivelSugerido + '. Quer subir?';
+    if (perfil.nivelSugerido) $('avisoNivelTxt').textContent = maiuscula(aProf()) + ' acha que você já está no nível ' + perfil.nivelSugerido + '. Quer subir?';
     var semBackup = cfg.ultimoBackup ? diasEntre(cfg.ultimoBackup, h) > 7 : (cfg.inicio && diasEntre(cfg.inicio, h) > 7);
     $('avisoBackup').hidden = !semBackup;
     $('avisoChave').hidden = !!cfg.geminiKey;
@@ -859,7 +981,7 @@
   $('btnAtividade').onclick = abrirAtividade;
   $('btnRevisar').onclick = abrirRevisao;
   $('btnNivelSim').onclick = function () {
-    cfg.nivel = perfil.nivelSugerido; perfil.nivelSugerido = ''; perfil.conversasDesdeNivel = 0;
+    cfg.nivel = perfil.nivelSugerido; perfil.nivelSugerido = ''; perfil.conversasDesdeNivel = 0; AU.nivelReset();
     guardar('cfg', cfg); guardar('perfil', perfil); preencherForm(); renderInicio();
     avisoToast('Nível atualizado para ' + cfg.nivel + '.');
   };
@@ -966,7 +1088,7 @@
     pararFala();
     estadoLig('Chamando…');
     $('btnLigar').textContent = 'Desligar'; $('btnLigar').classList.add('parar');
-    if (tentativa === 1) { transcricaoLigacao = []; $('chatLig').innerHTML = ''; $('btnFeedbackLig').hidden = true; ultimaAnaliseLig = null; }
+    if (tentativa === 1) { transcricaoLigacao = []; missaoFeitaNaLigacao = false; sessao.exprUsadas = {}; $('chatLig').innerHTML = ''; $('btnFeedbackLig').hidden = true; ultimaAnaliseLig = null; }
     var ws = new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' + encodeURIComponent(cfg.geminiKey));
     lig = { ws: ws, tentativa: tentativa, pronto: false, fontes: [], proximo: 0, falaAluno: null, falaProf: null, encerrando: false, silencioDesde: 0, falouNoTurno: false };
     ws.onopen = function () { ws.send(JSON.stringify(mensagemSetup(tentativa))); };
@@ -995,7 +1117,11 @@
   function anotar(papel, texto) {
     var ult = transcricaoLigacao[transcricaoLigacao.length - 1];
     if (ult && ult.role === papel && !ult.fechada) ult.content += texto;
-    else transcricaoLigacao.push({ role: papel, content: texto });
+    else { transcricaoLigacao.push({ role: papel, content: texto }); ult = transcricaoLigacao[transcricaoLigacao.length - 1]; }
+    if (cfg.missaoAtiva && lig) {
+      if (papel === 'user') marcarExpressoes(texto);
+      else if (!missaoFeitaNaLigacao && /mission complete/i.test(ult.content)) { missaoFeitaNaLigacao = true; avisoToast('🏁 Missão concluída! Pode desligar quando quiser.'); }
+    }
   }
   function fecharFalas() { transcricaoLigacao.forEach(function (m) { m.fechada = true; }); }
   function mensagemLive(m) {
@@ -1031,7 +1157,7 @@
       sc.modelTurn.parts.forEach(function (p) {
         if (p.inlineData && p.inlineData.data && /audio/.test(p.inlineData.mimeType || 'audio')) tocarPcm(p.inlineData.data, p.inlineData.mimeType);
       });
-      estadoLig((cfg.professor || 'Emma') + ' falando…');
+      estadoLig(nomeProf() + ' falando…');
     }
     if (sc.turnComplete) { lig.falaProf = null; lig.falaAluno = null; fecharFalas(); estadoLig('No ar: pode falar'); }
   }
@@ -1067,7 +1193,7 @@
           if (agora - lig.silencioDesde > 550) {
             lig.falouNoTurno = false; lig.silencioDesde = 0;
             lig.ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
-            estadoLig((cfg.professor || 'Emma') + ' pensando…');
+            estadoLig(nomeProf() + ' pensando…');
           }
         }
       };
@@ -1133,11 +1259,8 @@
     var d = diaDe(hoje()), contavaAntes = diaContou(hoje());
     d.falas += falasAluna;
     if (falasAluna >= 3) d.conversas++;
-    if (cfg.missaoAtiva && falasAluna >= 6 && !missoes[cfg.missaoAtiva]) {
-      missoes[cfg.missaoAtiva] = hoje(); guardar('missoes', missoes);
-      avisoToast('Missão concluída ✓');
-    }
-    if (cfg.missaoAtiva) sairMissao(true);
+    if (cfg.missaoAtiva && (missaoFeitaNaLigacao || falasAluna >= 10)) concluirMissao(false);
+    else if (cfg.missaoAtiva) sairMissao(true);
     guardar('diario', diario);
     if (!contavaAntes && diaContou(hoje())) diaQueContou();
     renderInicio();
@@ -1178,7 +1301,7 @@
           var hm = (cfg.lembreteHora || '19:00').split(':');
           var lista = [{
             id: 100, channelId: 'lembretes', title: 'Hora do inglês!',
-            body: 'Bora praticar 5 minutinhos com a ' + (cfg.professor || 'Emma') + '?',
+            body: 'Bora praticar 5 minutinhos com ' + aProf() + '?',
             schedule: { on: { hour: +hm[0], minute: +hm[1] }, allowWhileIdle: true }
           }];
           var agora = new Date();
@@ -1202,7 +1325,7 @@
   var Share = window.capacitorShare && window.capacitorShare.Share;
   function dadosBackup() {
     var c = Object.assign({}, cfg); delete c.geminiKey;
-    return { app: 'app-ingles', versao: VERSAO, data: new Date().toISOString(), cfg: c, historico: historico, perfil: perfil, diario: diario, cartoes: cartoes, missoes: missoes };
+    return Object.assign({ app: 'app-ingles', versao: VERSAO, data: new Date().toISOString(), cfg: c, historico: historico, perfil: perfil, diario: diario, cartoes: cartoes, missoes: missoes }, AU.dadosBackup());
   }
   function exportarBackup() {
     var json = JSON.stringify(dadosBackup());
@@ -1226,7 +1349,7 @@
       var d;
       try { d = JSON.parse(fr.result); } catch (e) { avisoToast('Arquivo inválido.'); return; }
       if (!d || d.app !== 'app-ingles') { avisoToast('Este arquivo não é um backup do app de inglês.'); return; }
-      abrirModal('Restaurar backup', 'Isso substitui o histórico, a memória da professora, a sequência e os cartões deste celular pelos do backup de ' +
+      abrirModal('Restaurar backup', 'Isso substitui o histórico, a memória, a sequência, as aulas e os cartões deste celular pelos do backup de ' +
         new Date(d.data).toLocaleDateString('pt-BR') + '. A chave do Google deste celular continua.', [
         { texto: 'Cancelar' },
         { texto: 'Restaurar', classe: 'grande', acao: function () {
@@ -1234,6 +1357,7 @@
           cfg = Object.assign({}, PADRAO, d.cfg || {}, { geminiKey: chave, onboardingFeito: true });
           historico = d.historico || []; perfil = Object.assign(perfilVazio(), d.perfil || {});
           diario = d.diario || {}; cartoes = d.cartoes || []; missoes = d.missoes || {}; atividade = null;
+          AU.restaurar(d); AU.nivelReset();
           salvarTudo(); preencherForm(); renderChat(); renderInicio(); renderMemoria(); agendarLembretes();
           avisoToast('Backup restaurado.');
         } }
@@ -1254,31 +1378,69 @@
     $('obNivel').value = cfg.nivel;
     $('obHora').value = cfg.lembreteHora || '19:00';
     var objs = (cfg.objetivos || '').toLowerCase();
-    Array.prototype.forEach.call(document.querySelectorAll('.ob-chip'), function (c) {
+    Array.prototype.forEach.call(document.querySelectorAll('.ob-chip[data-obj]'), function (c) {
       c.classList.toggle('sel', objs.indexOf(c.getAttribute('data-obj').toLowerCase()) >= 0);
       c.onclick = function () { c.classList.toggle('sel'); };
     });
+    $('obProfNome').value = cfg.professor || '';
+    marcarGeneroOb(cfg.generoProf || 'f');
     obPasso = 0; mostrarOb();
     $('onboarding').hidden = false;
+  }
+  function marcarGeneroOb(g) {
+    Array.prototype.forEach.call(document.querySelectorAll('.ob-genero'), function (b) { b.classList.toggle('sel', b.getAttribute('data-g') === g); });
+    $('obProfNome').placeholder = g === 'm' ? 'ex.: Leo, Sam, Mike' : 'ex.: Lia, Kate, Sophie';
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.ob-genero'), function (b) {
+    b.onclick = function () { marcarGeneroOb(b.getAttribute('data-g')); };
+  });
+  function generoOb() { var s = document.querySelector('.ob-genero.sel'); return s ? s.getAttribute('data-g') : 'f'; }
+  function ajustarVozPorGenero() {
+    if (cfg.vozLive === 'Kore' || cfg.vozLive === 'Charon' || !cfg.vozLive) cfg.vozLive = ehProfessor() ? 'Charon' : 'Kore';
+  }
+  // para quem já usava o app: escolher o nome da professora uma vez
+  function pedirNomeProf() {
+    abrirModal('Dê um nome para sua professora', '', [
+      { texto: 'Depois' , acao: function () { cfg.profDefinido = true; guardar('cfg', cfg); } },
+      { texto: 'Salvar', classe: 'grande', acao: function () {
+        cfg.professor = $('mpNome').value.trim();
+        cfg.generoProf = $('mpGenero').value;
+        cfg.profDefinido = true; ajustarVozPorGenero();
+        guardar('cfg', cfg); preencherForm(); renderChat(); renderInicio();
+        avisoToast(cfg.professor ? 'Prazer, eu sou ' + cfg.professor + '!' : 'Tudo certo.');
+      } }
+    ]);
+    var t = $('modalTexto');
+    t.appendChild(el('p', null, 'Agora quem escolhe o nome é você. Pode ser professora ou professor.'));
+    var sel = el('select', 'campo-modal'); sel.id = 'mpGenero';
+    [['f', 'Professora'], ['m', 'Professor']].forEach(function (o) { var op = el('option', null, o[1]); op.value = o[0]; sel.appendChild(op); });
+    sel.value = cfg.generoProf || 'f';
+    var inp = el('input', 'campo-modal'); inp.id = 'mpNome'; inp.placeholder = 'Nome (ex.: Lia, Kate, Leo)'; inp.value = cfg.professor || '';
+    t.appendChild(sel); t.appendChild(inp);
   }
   function mostrarOb() {
     Array.prototype.forEach.call(document.querySelectorAll('.ob-passo'), function (p, k) { p.hidden = k !== obPasso; });
     Array.prototype.forEach.call(document.querySelectorAll('.ob-ponto'), function (p, k) { p.classList.toggle('atual', k === obPasso); });
     $('obVoltar').style.visibility = obPasso ? 'visible' : 'hidden';
-    $('obSeguir').textContent = obPasso === 2 ? 'Começar' : 'Continuar';
+    $('obSeguir').textContent = obPasso === 3 ? 'Começar' : 'Continuar';
+    if (obPasso === 1) $('obOla').textContent = 'Oi! Eu sou ' + (cfg.professor || (ehProfessor() ? 'seu professor' : 'sua professora')) + (cfg.professor ? (ehProfessor() ? ', seu professor de inglês.' : ', sua professora de inglês.') : ' de inglês.');
   }
   $('obVoltar').onclick = function () { if (obPasso) { obPasso--; mostrarOb(); } };
   $('obSeguir').onclick = function () {
     if (obPasso === 0) {
+      if (!$('obProfNome').value.trim()) { $('obProfNome').focus(); return; }
+      cfg.professor = $('obProfNome').value.trim();
+      cfg.generoProf = generoOb(); cfg.profDefinido = true; ajustarVozPorGenero();
+    } else if (obPasso === 1) {
       if (!$('obNome').value.trim()) { $('obNome').focus(); return; }
       cfg.aluno = $('obNome').value.trim();
-    } else if (obPasso === 1) {
-      var sel = Array.prototype.filter.call(document.querySelectorAll('.ob-chip.sel'), function () { return true; })
+    } else if (obPasso === 2) {
+      var sel = Array.prototype.filter.call(document.querySelectorAll('.ob-chip[data-obj].sel'), function () { return true; })
         .map(function (c) { return c.getAttribute('data-obj'); });
       if (sel.length) cfg.objetivos = sel.join(', ');
-      cfg.nivel = $('obNivel').value;
+      cfg.nivel = $('obNivel').value; AU.nivelReset();
     }
-    if (obPasso < 2) { obPasso++; mostrarOb(); return; }
+    if (obPasso < 3) { obPasso++; mostrarOb(); return; }
     cfg.lembreteHora = $('obHora').value || '19:00';
     cfg.onboardingFeito = true;
     guardar('cfg', cfg); preencherForm();
@@ -1295,6 +1457,7 @@
   var telaAtual = 'inicio';
   var TITULOS = {
     inicio: ['Início', 'Seu inglês de hoje'],
+    aulas: ['Aulas', 'Módulos, exercícios e provas'],
     chat: ['Professora', 'Escreva ou mande áudio pelo 🎤'],
     ligacao: ['Ligação', 'Conversa ao vivo'],
     ajustes: ['Ajustes', 'Aluna, professora e configuração']
@@ -1304,16 +1467,19 @@
   });
   function mostrarTela(t) {
     if (t !== 'chat' && grav) pararGravacao(false);
+    if (t !== 'chat' && escutaChat) { escutaChat.cancelar(); escutaChat = null; fimEscutaUI(); }
     if (telaAtual === 'chat' && t !== 'chat') analisarChatPendente(true).catch(function () {});
     telaAtual = t;
     Array.prototype.forEach.call(document.querySelectorAll('.abas button'), function (b) { b.classList.toggle('ativa', b.getAttribute('data-tela') === t); });
     Array.prototype.forEach.call(document.querySelectorAll('.tela'), function (s) { s.classList.toggle('ativa', s.id === 'tela-' + t); });
-    $('tituloTela').textContent = TITULOS[t][0]; $('subTitulo').textContent = TITULOS[t][1];
+    $('tituloTela').textContent = t === 'chat' ? (cfg.professor || (ehProfessor() ? 'Professor' : 'Professora')) : TITULOS[t][0];
+    $('subTitulo').textContent = TITULOS[t][1];
     var btn = $('btnRelatorio');
     btn.style.visibility = (t === 'chat' || t === 'ligacao') ? 'visible' : 'hidden';
     btn.textContent = t === 'chat' ? 'Encerrar' : 'Feedback';
     if (t === 'inicio') { renderInicio(); prepararAtividade(); }
     if (t === 'ajustes') renderMemoria();
+    if (t === 'aulas') AU.render();
     renderFaixaMissao();
   }
   $('btnRelatorio').onclick = function () { if (telaAtual === 'ligacao') feedbackLigacao(); else encerrarConversa(); };
@@ -1336,10 +1502,13 @@
     Object.keys(PADRAO).forEach(function (k) {
       var e = form.elements[k]; if (!e) return;
       cfg[k] = e.type === 'checkbox' ? e.checked : (k === 'geminiKey' ? e.value.replace(/\s+/g, '') : e.value.trim());
-      if (!cfg[k] && typeof PADRAO[k] === 'string' && PADRAO[k] && k !== 'aluno' && k !== 'interesses') cfg[k] = PADRAO[k];
+      if (!cfg[k] && typeof PADRAO[k] === 'string' && PADRAO[k] && k !== 'aluno' && k !== 'interesses' && k !== 'professor') cfg[k] = PADRAO[k];
     });
     cfg.metaConversas = Math.max(1, Math.min(21, parseInt(cfg.metaConversas, 10) || 3));
     cfg.metaAtividades = Math.max(1, Math.min(7, parseInt(cfg.metaAtividades, 10) || 5));
+    if (ev && ev.target && ev.target.name === 'generoProf') ajustarVozPorGenero();
+    if (ev && ev.target && ev.target.name === 'professor') cfg.profDefinido = true;
+    if (ev && ev.target && ev.target.name === 'nivel') AU.nivelReset();
     guardar('cfg', cfg);
     if (cfg.lembreteHora !== horaAntes) agendarLembretes();
     if (!historico.length) renderChat();
@@ -1411,7 +1580,7 @@
       });
       area.appendChild(ul);
     });
-    if (vazio) area.appendChild(el('p', 'nota', 'Ainda nada. Depois de cada conversa ou ligação, a ' + (cfg.professor || 'Emma') + ' guarda aqui o que aprendeu sobre você.'));
+    if (vazio) area.appendChild(el('p', 'nota', 'Ainda nada. Depois de cada conversa ou ligação, ' + aProf() + ' guarda aqui o que aprendeu sobre você.'));
     $('btnApagarMemoria').hidden = vazio;
   }
   $('btnApagarMemoria').onclick = function () {
@@ -1428,9 +1597,10 @@
      Início do app
      ========================================================= */
   $('versao').textContent = 'v' + VERSAO;
-  Promise.all(['cfg', 'historico', 'perfil', 'diario', 'cartoes', 'missoes', 'atividade'].map(ler)).then(function (r) {
+  Promise.all(['cfg', 'historico', 'perfil', 'diario', 'cartoes', 'missoes', 'atividade'].map(ler).concat([AU.carregar(), checarReconhecimento()])).then(function (r) {
     if (r[0]) {
       cfg = Object.assign({}, PADRAO, r[0]);
+      if (!r[0].profDefinido && cfg.professor === 'Emma') cfg.professor = '';
       // a Groq saiu do app: apaga o que restou dela no celular
       ['groqKey', 'provedor', 'modeloChat', 'modeloVoz'].forEach(function (k) { delete cfg[k]; });
     }
@@ -1449,6 +1619,8 @@
     if (!cfg.onboardingFeito) { mostrarTela('inicio'); abrirOnboarding(); }
     else if (!cfg.geminiKey) { mostrarTela('ajustes'); $('tecnico').open = true; }
     else mostrarTela('inicio');
+    // quem instalou antes da v0.5 tinha a professora "Emma" fixa: pergunta o nome uma vez
+    if (cfg.onboardingFeito && !cfg.profDefinido) pedirNomeProf();
     agendarLembretes();
     // ao voltar para o app, atualiza o dia (a data pode ter mudado)
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { renderInicio(); agendarLembretes(); } });
