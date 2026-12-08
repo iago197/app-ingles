@@ -5,6 +5,8 @@ window.criarAulas = function (A) {
   var $ = function (id) { return document.getElementById(id); };
   var el = A.el;
   var CUR = window.CURRICULO || [];
+  var PRONTAS = window.AULAS_PRONTAS || {};     // aulas escritas pela equipe (vêm dentro do app)
+  var PROVAS = window.PROVAS_PRONTAS || {};     // provas escritas pela equipe, por módulo
   var cache = {};                          // id da aula: { slides, exercicios, criada }
   var prog = { aulas: {}, provas: {} };    // aulas[id] = {data, nota}; provas[modId] = {melhor, passou, data}
   var nivelAberto = '';
@@ -166,7 +168,11 @@ window.criarAulas = function (A) {
     if (slides.length < 3 || exs.length < 4) throw new Error('A aula veio incompleta.');
     return { slides: slides.slice(0, 8), exercicios: exs.slice(0, 10), criada: A.hoje() };
   }
+  function preparada(a) {
+    return { slides: a.slides, exercicios: a.exercicios.filter(exercicioValido).map(normalizarExercicio), pronta: true };
+  }
   function obterAula(id, refazer) {
+    if (PRONTAS[id]) return Promise.resolve(preparada(PRONTAS[id]));
     if (cache[id] && !refazer) return Promise.resolve(cache[id]);
     if (gerando[id]) return gerando[id];
     if (!A.temIA()) return Promise.reject(new Error('Para abrir esta aula pela primeira vez, o celular precisa de internet e da chave do Google (em Ajustes). Depois ela fica salva e funciona sem internet.'));
@@ -179,7 +185,7 @@ window.criarAulas = function (A) {
     }, function (e) { delete gerando[id]; throw e; });
     return gerando[id];
   }
-  function preCarregar(id) { if (id && !cache[id] && A.temIA()) obterAula(id).catch(function () {}); }
+  function preCarregar(id) { if (id && !PRONTAS[id] && !cache[id] && A.temIA()) obterAula(id).catch(function () {}); }
   function aulaSeguinte(id) {
     var i = info(id); if (!i) return null;
     var m = i.modulo; return m.aulas[i.numero] ? m.aulas[i.numero][0] : null;
@@ -187,11 +193,11 @@ window.criarAulas = function (A) {
 
   /* ---------- tela cheia das aulas ---------- */
   var narracao = 0;
-  function pararNarracao() { narracao++; A.pararFala(); }
+  function pararNarracao() { narracao++; A.pararFala(); narrando(false); }
   function abrirTela() { $('telaAula').hidden = false; }
-  function fecharTela() { pararNarracao(); pararEscuta(); $('telaAula').hidden = true; render(); A.renderInicio(); }
+  function fecharTela() { pararNarracao(); aoMudarNarracao = null; pararEscuta(); $('telaAula').hidden = true; render(); A.renderInicio(); }
   $('btnFecharAula').onclick = fecharTela;
-  function limpar() { $('aulaCorpo').innerHTML = ''; $('aulaRodape').innerHTML = ''; $('aulaRodape').hidden = true; $('aulaProgresso').innerHTML = ''; $('aulaCorpo').scrollTop = 0; }
+  function limpar() { aoMudarNarracao = null; $('aulaCorpo').innerHTML = ''; $('aulaRodape').innerHTML = ''; $('aulaRodape').hidden = true; $('aulaProgresso').innerHTML = ''; $('aulaCorpo').scrollTop = 0; }
   function carregando(txt) { limpar(); $('aulaCorpo').appendChild(el('p', 'atv-carregando', txt)); }
   function pontos(total, atual) {
     var p = $('aulaProgresso'); p.innerHTML = '';
@@ -217,7 +223,7 @@ window.criarAulas = function (A) {
       b.appendChild(el('span', 'item-num', feito ? '✓' : String(k + 1)));
       var t = el('span', 'item-txt'); t.appendChild(el('strong', null, a[1])); t.appendChild(el('small', null, a[2]));
       b.appendChild(t);
-      b.appendChild(el('span', 'item-seta', cache[a[0]] ? '›' : '⬇'));
+      b.appendChild(el('span', 'item-seta', PRONTAS[a[0]] || cache[a[0]] ? '›' : '⬇'));
       b.onclick = function () { abrirAula(a[0]); };
       lista.appendChild(b);
     });
@@ -226,14 +232,14 @@ window.criarAulas = function (A) {
     var faltam = m.aulas.length - aulasFeitas(m);
     c.appendChild(el('p', 'nota', pv ? 'Prova: sua melhor nota foi ' + pv.melhor + '%' + (pv.passou ? ' ✓ módulo concluído.' : '. Precisa de ' + NOTA_MINIMA + '% para liberar o próximo módulo.')
       : faltam ? 'Faça as ' + m.aulas.length + ' aulas e depois a prova. Com ' + NOTA_MINIMA + '% ou mais, o próximo módulo é liberado.' : 'Aulas feitas! Agora é a prova do módulo.'));
-    c.appendChild(el('p', 'nota', '⬇ = a aula é preparada na primeira vez que você abre (precisa de internet). Depois fica salva.'));
+    if (m.aulas.some(function (a) { return !PRONTAS[a[0]]; })) c.appendChild(el('p', 'nota', '⬇ = aula provisória: é preparada pela IA na primeira vez que você abre (precisa de internet). A versão escrita pela equipe chega numa próxima atualização.'));
     rodape([botao('📝 Prova do módulo', faltam ? 'secundario' : 'grande', function () { abrirProva(m.id); })]);
   }
 
   /* ---------- aula: slides ---------- */
   function abrirAula(id) {
     pararNarracao(); abrirTela();
-    carregando(cache[id] ? 'Abrindo a aula…' : 'Preparando a aula… (só na primeira vez, leva alguns segundos)');
+    carregando(PRONTAS[id] || cache[id] ? 'Abrindo a aula…' : 'Preparando a aula… (só na primeira vez, leva alguns segundos)');
     obterAula(id).then(function (aula) {
       if ($('telaAula').hidden) return;
       var estado = { id: id, aula: aula, i: 0 };
@@ -245,18 +251,25 @@ window.criarAulas = function (A) {
       rodape([botao('Tentar de novo', 'grande', function () { abrirAula(id); }), botao('Voltar', 'secundario', function () { abrirModulo(info(id).modulo.id); })]);
     });
   }
+  // narração: lê a explicação, os exemplos e a dica; para no botão, ao trocar de slide ou ao sair
+  var aoMudarNarracao = null;
+  function narrando(sim) { if (aoMudarNarracao) aoMudarNarracao(sim); }
   function narrar(slide) {
     var meu = ++narracao;
     var nivelCod = (info(slide._id) || {}).nivel;
-    var idioma = nivelCod && nivelCod.nivel === 'C1' ? A.cfg().sotaque : 'pt-BR';
+    var sotaque = A.cfg().sotaque;
+    var idioma = nivelCod && nivelCod.nivel === 'C1' ? sotaque : 'pt-BR';
     var fila = [[slide.titulo + '. ' + slide.explicacao, idioma]];
-    slide.exemplos.forEach(function (e) { fila.push([e.en, A.cfg().sotaque]); });
+    if (slide.grade) fila.push([slide.grade.itens.map(function (g) { return g[0]; }).join(', '), sotaque]);
+    slide.exemplos.forEach(function (e) { fila.push([e.en, sotaque]); });
     if (slide.dica) fila.push([slide.dica, idioma]);
     var seguir = function (k) {
-      if (meu !== narracao || k >= fila.length) return;
+      if (meu !== narracao) return;
+      if (k >= fila.length) { narrando(false); return; }
       A.falar(fila[k][0], fila[k][1]).then(function () { setTimeout(function () { seguir(k + 1); }, 350); });
     };
     A.pararFala();
+    narrando(true);
     setTimeout(function () { seguir(0); }, 150);
   }
   function mostrarSlide(st) {
@@ -268,6 +281,19 @@ window.criarAulas = function (A) {
     var card = el('div', 'slide');
     card.appendChild(el('h2', 'slide-titulo', s.titulo));
     card.appendChild(el('p', 'slide-texto', s.explicacao));
+    if (s.grade) {
+      var gr = el('div', 'grade-itens');
+      gr.style.gridTemplateColumns = 'repeat(' + (s.grade.colunas || 4) + ', 1fr)';
+      s.grade.itens.forEach(function (g) {
+        var b = el('button', 'grade-item');
+        b.appendChild(el('strong', null, g[0]));
+        if (g[1]) b.appendChild(el('small', null, g[1]));
+        b.onclick = function () { pararNarracao(); A.falar(g[2] || g[0]); };
+        gr.appendChild(b);
+      });
+      card.appendChild(gr);
+      card.appendChild(el('p', 'nota', 'Toque em cada item para ouvir.'));
+    }
     if (s.exemplos.length) {
       var ul = el('ul', 'expressoes');
       s.exemplos.forEach(function (e) {
@@ -283,7 +309,16 @@ window.criarAulas = function (A) {
     c.appendChild(card);
     var linha = el('div', 'slide-acoes');
     var narrarBtn = el('button', 'secundario mini', '🔊 Ouvir a explicação');
-    narrarBtn.onclick = function () { narrar(s); };
+    aoMudarNarracao = function (sim) {
+      narrarBtn.textContent = sim ? '⏹ Parar a voz' : '🔊 Ouvir a explicação';
+      narrarBtn.classList.toggle('falando', sim);
+      narrarBtn.dataset.falando = sim ? '1' : '';
+    };
+    narrarBtn.onclick = function () { if (narrarBtn.dataset.falando) pararNarracao(); else narrar(s); };
+    var auto = el('label', 'auto-narrar');
+    var chk = el('input'); chk.type = 'checkbox'; chk.checked = !!A.cfg().narrarAuto;
+    chk.onchange = function () { A.cfg().narrarAuto = chk.checked; A.guardar('cfg', A.cfg()); if (!chk.checked) pararNarracao(); };
+    auto.appendChild(chk); auto.appendChild(document.createTextNode(' Ler cada slide sozinho'));
     var refazer = el('button', 'link-pequeno', 'Algo errado nesta aula? Refazer');
     refazer.onclick = function () {
       A.abrirModal('Refazer a aula', 'A professora monta esta aula de novo do zero (precisa de internet). Seu progresso continua.', [
@@ -291,8 +326,9 @@ window.criarAulas = function (A) {
         { texto: 'Refazer', classe: 'grande', acao: function () { pararNarracao(); carregando('Montando a aula de novo…'); obterAula(st.id, true).then(function (a) { st.aula = a; st.i = 0; mostrarSlide(st); }).catch(function (e) { A.avisoToast(e.message); abrirAula(st.id); }); } }
       ]);
     };
-    linha.appendChild(narrarBtn); linha.appendChild(refazer);
+    linha.appendChild(narrarBtn); linha.appendChild(auto);
     c.appendChild(linha);
+    if (!st.aula.pronta) c.appendChild(refazer);
     var ultimo = st.i === st.aula.slides.length - 1;
     rodape([
       st.i > 0 ? botao('‹ Voltar', 'secundario', function () { pararNarracao(); st.i--; mostrarSlide(st); }) : botao('‹ Módulo', 'secundario', function () { pararNarracao(); abrirModulo(info0.modulo.id); }),
@@ -301,7 +337,7 @@ window.criarAulas = function (A) {
         if (ultimo) praticarAula(st); else { st.i++; mostrarSlide(st); }
       })
     ]);
-    if (A.cfg().narrarAulas !== false) narrar(s);
+    if (A.cfg().narrarAuto) narrar(s);
   }
 
   /* ---------- aula: exercícios ---------- */
@@ -353,7 +389,13 @@ window.criarAulas = function (A) {
   /* ---------- um exercício (serve para aulas, provas, quiz e atividade do dia) ---------- */
   var escuta = null;
   function pararEscuta() { if (escuta) { try { escuta.parar(); } catch (e) {} escuta = null; } }
+  function embaralharOpcoes(ex) {
+    if (!ex.opcoes || ex.opcoes.length !== 4 || ex.fixo) return ex;
+    var ordem = embaralhar([0, 1, 2, 3]);
+    return Object.assign({}, ex, { opcoes: ordem.map(function (k) { return ex.opcoes[k]; }), correta: ordem.indexOf(ex.correta) });
+  }
   function renderExercicio(area, ex, fim, rodapeEl) {
+    ex = embaralharOpcoes(ex);
     var tipo = ex.tipo || 'escolha';
     var titulos = { escolha: 'Escolha a resposta', completar: 'Complete a frase', ouvir: 'Ouça e responda', ordenar: 'Monte a frase', falar: 'Fale em inglês' };
     var resp = el('div', 'atv-resposta'); resp.hidden = true;
@@ -499,7 +541,10 @@ window.criarAulas = function (A) {
   /* ---------- prova do módulo ---------- */
   function exerciciosGuardados(ids) {
     var l = [];
-    ids.forEach(function (id) { if (cache[id]) cache[id].exercicios.forEach(function (e) { if (e.tipo !== 'falar') l.push(e); }); });
+    ids.forEach(function (id) {
+      var a = PRONTAS[id] ? preparada(PRONTAS[id]) : cache[id];
+      if (a) a.exercicios.forEach(function (e) { if (e.tipo !== 'falar') l.push(e); });
+    });
     return l;
   }
   function gerarExercicios(pedido, n) {
@@ -524,9 +569,11 @@ window.criarAulas = function (A) {
     var pedido = 'Crie a prova final do módulo "' + m.titulo + '" (nível ' + mo.nivel.nivel + ') de um curso de inglês para brasileiros. Ela cobre estas aulas: ' +
       m.aulas.map(function (a) { return a[1] + ' (' + a[2] + '; vocabulário: ' + a[3] + ')'; }).join(' | ') +
       '.\nCrie 10 exercícios, pelo menos 2 de cada aula, misturando os tipos "escolha", "completar", "ouvir" e "ordenar". Dificuldade de prova: nem pegadinha, nem óbvio.';
-    var gerar = A.temIA() ? gerarExercicios(pedido, 10).catch(function () { return []; }) : Promise.resolve([]);
+    var escrita = (PROVAS[modId] || []).filter(exercicioValido).map(normalizarExercicio);
+    var gerar = escrita.length >= 8 ? Promise.resolve(escrita)
+      : A.temIA() ? gerarExercicios(pedido, 10).catch(function () { return []; }) : Promise.resolve([]);
     gerar.then(function (exs) {
-      var itens = completarCom(exs, guardados, 10);
+      var itens = completarCom(exs.slice(), guardados, Math.max(10, exs.length));
       if (itens.length < 6) {
         limpar();
         $('aulaCorpo').appendChild(el('p', 'atv-carregando', 'Para fazer a prova é preciso internet e a chave do Google, ou ter aberto as aulas deste módulo antes.'));

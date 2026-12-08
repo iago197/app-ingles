@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSAO = '0.5';
+  var VERSAO = '0.6';
   var $ = function (id) { return document.getElementById(id); };
   var C = window.CONTEUDO;
 
@@ -51,7 +51,7 @@
      ========================================================= */
   var PADRAO = {
     aluno: '', nivel: 'B1', objetivos: 'conversa e viagem', interesses: '',
-    professor: '', generoProf: 'f', profDefinido: false, narrarAulas: true, sotaque: 'en-US', velocidade: '0.95', lerRespostas: true,
+    professor: '', generoProf: 'f', profDefinido: false, narrarAuto: false, sotaque: 'en-US', velocidade: '0.95', lerRespostas: true,
     geminiKey: '', modeloTexto: 'gemini-3.5-flash-lite', modeloLive: 'gemini-3.8-live', vozLive: 'Kore',
     interromper: false, vivaVoz: true,
     lembreteHora: '19:00', metaConversas: 3, metaAtividades: 5,
