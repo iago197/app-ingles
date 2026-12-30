@@ -48,7 +48,8 @@ window.criarAulas = function (A) {
     }
     return null;
   }
-  function liberado(nivel, idx) { return idx === 0 || !!(prog.provas[nivel.modulos[idx - 1].id] || {}).passou; }
+  // todas as aulas ficam abertas; a prova marca o módulo como concluído (decisão de 30/12/2026)
+  function liberado() { return true; }
   function aulasFeitas(mod) { return mod.aulas.filter(function (a) { return prog.aulas[a[0]]; }).length; }
   function proxima() {
     var n = nivelObj(nivelDoAluno());
@@ -236,8 +237,8 @@ window.criarAulas = function (A) {
     c.appendChild(lista);
     var pv = prog.provas[m.id];
     var faltam = m.aulas.length - aulasFeitas(m);
-    c.appendChild(el('p', 'nota', pv ? 'Prova: sua melhor nota foi ' + pv.melhor + '%' + (pv.passou ? ' ✓ módulo concluído.' : '. Precisa de ' + NOTA_MINIMA + '% para liberar o próximo módulo.')
-      : faltam ? 'Faça as ' + m.aulas.length + ' aulas e depois a prova. Com ' + NOTA_MINIMA + '% ou mais, o próximo módulo é liberado.' : 'Aulas feitas! Agora é a prova do módulo.'));
+    c.appendChild(el('p', 'nota', pv ? 'Prova: sua melhor nota foi ' + pv.melhor + '%' + (pv.passou ? ' ✓ módulo concluído.' : '. Precisa de ' + NOTA_MINIMA + '% para concluir o módulo.')
+      : faltam ? 'Faça as ' + m.aulas.length + ' aulas e depois a prova. Com ' + NOTA_MINIMA + '% ou mais, o módulo fica concluído.' : 'Aulas feitas! Agora é a prova do módulo.'));
     if (m.aulas.some(function (a) { return !PRONTAS[a[0]]; })) c.appendChild(el('p', 'nota', '⬇ = aula provisória: é preparada pela IA na primeira vez que você abre (precisa de internet). A versão escrita pela equipe chega numa próxima atualização.'));
     rodape([botao('📝 Prova do módulo', faltam ? 'secundario' : 'grande', function () { abrirProva(m.id); })]);
   }
@@ -335,6 +336,11 @@ window.criarAulas = function (A) {
     linha.appendChild(narrarBtn); linha.appendChild(auto);
     c.appendChild(linha);
     if (!st.aula.pronta) c.appendChild(refazer);
+    else {
+      var erroB = el('button', 'link-pequeno', '⚑ Achei um erro neste slide');
+      erroB.onclick = function () { pararNarracao(); A.reportarErro(info0.nivel.nivel + ' · ' + info0.titulo + ' · slide ' + (st.i + 1) + ' (' + s.titulo + ')'); };
+      c.appendChild(erroB);
+    }
     var ultimo = st.i === st.aula.slides.length - 1;
     rodape([
       st.i > 0 ? botao('‹ Voltar', 'secundario', function () { pararNarracao(); st.i--; mostrarSlide(st); }) : botao('‹ Módulo', 'secundario', function () { pararNarracao(); abrirModulo(info0.modulo.id); }),
@@ -416,11 +422,18 @@ window.criarAulas = function (A) {
       resp.appendChild(el('strong', null, textoTitulo));
       if (extra) resp.appendChild(extra);
       if (explicacao) resp.appendChild(el('p', null, explicacao));
+      if (A.reportarErro) {
+        var eb = el('button', 'link-pequeno', '⚑ Achei um erro nesta questão');
+        eb.onclick = function () { A.reportarErro('Exercício: ' + (ex.enunciado || '') + (ex.frase ? ' | ' + ex.frase : '') + ' | resposta do app: ' + (ex.opcoes && ex.opcoes.length ? ex.opcoes[ex.correta] : ex.frase)); };
+        resp.appendChild(eb);
+      }
       usarRodape([botao('Continuar', 'grande', function () { pararEscuta(); fim(acertou); })]);
       resp.scrollIntoView && resp.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     };
 
+    // sem repetir o título: "Monte a frase: Eu sou do Brasil." vira só "Eu sou do Brasil."
     var enun = ex.enunciado && ex.enunciado !== titulos[tipo] ? ex.enunciado : '';
+    if (enun && titulos[tipo] && enun.toLowerCase().indexOf(titulos[tipo].toLowerCase() + ':') === 0) enun = enun.slice(titulos[tipo].length + 1).trim();
     area.appendChild(el('h2', 'atv-pergunta', tipo === 'escolha' ? ex.enunciado : titulos[tipo]));
     if (tipo !== 'escolha' && enun) area.appendChild(el('p', 'atv-enunciado', enun));
 
@@ -600,8 +613,8 @@ window.criarAulas = function (A) {
           c.appendChild(el('h2', 'atv-pergunta', passou ? 'Aprovada!' : 'Quase lá'));
           c.appendChild(el('p', null, 'Nota: ' + nota + '% (' + acertos + ' de ' + total + ').'));
           var prox = mo.nivel.modulos[mo.idx + 1];
-          c.appendChild(el('p', 'nota', passou ? (prox ? 'Módulo concluído! O módulo "' + prox.titulo + '" foi liberado.' : 'Você terminou o nível ' + mo.nivel.nivel + '! Dá para seguir para o próximo nível na aba Aulas.')
-            : 'Para passar é preciso ' + NOTA_MINIMA + '%. Reveja as aulas e tente de novo: a prova muda a cada tentativa.'));
+          c.appendChild(el('p', 'nota', passou ? (prox ? 'Módulo concluído! O próximo é "' + prox.titulo + '".' : 'Você terminou o nível ' + mo.nivel.nivel + '! Dá para seguir para o próximo nível na aba Aulas.')
+            : 'Para concluir o módulo é preciso ' + NOTA_MINIMA + '%. Reveja as aulas e tente de novo: a prova muda a cada tentativa.'));
           rodape([
             botao('Voltar ao módulo', 'secundario', function () { abrirModulo(m.id); }),
             passou && prox ? botao('Próximo módulo ›', 'grande', function () { abrirModulo(prox.id); }) : botao('Tentar de novo', 'grande', function () { abrirProva(m.id); })
@@ -711,7 +724,7 @@ window.criarAulas = function (A) {
       $('btnAulaInicio').onclick = function () { abrirAula(p.aula.id); };
     } else {
       $('aulaInicioTitulo').textContent = 'Prova: ' + p.modulo.titulo;
-      $('aulaInicioTxt').textContent = 'Aulas do módulo feitas. Passe na prova para liberar o próximo.';
+      $('aulaInicioTxt').textContent = 'Aulas do módulo feitas. A prova fecha o módulo.';
       $('btnAulaInicio').textContent = 'Fazer prova';
       $('btnAulaInicio').onclick = function () { abrirProva(p.prova); };
     }

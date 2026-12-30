@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSAO = '0.10';
+  var VERSAO = '0.11';
   var $ = function (id) { return document.getElementById(id); };
   var C = window.CONTEUDO;
 
@@ -182,8 +182,26 @@
     if (out.length && out[0].role === 'model') out.unshift({ role: 'user', parts: [{ text: 'Hi!' }] });
     return out;
   }
+  /* contador de uso da IA, por dia: texto (chat, correções, aulas da IA), voz (falas com a voz da IA) e ligação */
+  var usoIA = {};
+  function contarUso(tipo, n) {
+    var d = hoje(); usoIA[d] = usoIA[d] || { texto: 0, voz: 0, ligacao: 0, minutos: 0 };
+    usoIA[d][tipo] = (usoIA[d][tipo] || 0) + (n || 1);
+    var ks = Object.keys(usoIA).sort(); while (ks.length > 30) delete usoIA[ks.shift()];
+    clearTimeout(contarUso.t); contarUso.t = setTimeout(function () { guardar('usoIA', usoIA); renderUsoIA(); }, 800);
+  }
+  function renderUsoIA() {
+    var e = $('usoIA'); if (!e) return;
+    var u = usoIA[hoje()] || { texto: 0, voz: 0, ligacao: 0, minutos: 0 };
+    var sem = { texto: 0, voz: 0, ligacao: 0, minutos: 0 };
+    for (var i = 0; i < 7; i++) { var x = usoIA[somarDias(hoje(), -i)]; if (x) Object.keys(sem).forEach(function (k) { sem[k] += x[k] || 0; }); }
+    e.textContent = 'Hoje: ' + u.texto + ' pedidos de texto, ' + u.voz + ' falas com a voz da IA, ' + u.ligacao + ' ligações (' + Math.round(u.minutos) + ' min). ' +
+      'Últimos 7 dias: ' + sem.texto + ' de texto, ' + sem.voz + ' de voz, ' + sem.ligacao + ' ligações (' + Math.round(sem.minutos) + ' min). ' +
+      'O plano grátis tem limite por dia; se ele acabar, o app avisa e a cota volta no dia seguinte.';
+  }
   function geminiGerar(sistema, contents, opcoes) {
     precisaChave();
+    contarUso('texto');
     opcoes = opcoes || {};
     var corpo = {
       contents: contents,
@@ -523,6 +541,7 @@
       var fim = function (e) { if (terminou) return; terminou = true; clearTimeout(limite); try { ws.close(); } catch (x) {} if (e) erro(e); else if (!partes.length) erro(new Error('sem áudio')); else ok(juntarB64(partes)); };
       var limite = setTimeout(function () { fim(new Error('demorou demais')); }, 20000);
       falaIA = { parar: function () { fim({ parado: true }); } };
+      contarUso('voz');
       ws.onopen = function () {
         ws.send(JSON.stringify({ setup: { model: 'models/' + cfg.modeloLive,
           generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.vozLive || 'Kore' } } } },
@@ -1079,7 +1098,7 @@
     el: el, guardar: guardar, ler: ler, hoje: hoje, embaralhar: embaralhar, normal: normal,
     cfg: function () { return cfg; }, perfil: function () { return perfil; },
     geminiJson: geminiJson, temIA: function () { return !!cfg.geminiKey && navigator.onLine !== false; },
-    falar: function (t, i, r) { return falar(t, i, r, { guardar: true }); }, pararFala: pararFala, reconhecer: reconhecer, temReconhecimento: temReconhecimento,
+    falar: function (t, i, r) { return falar(t, i, r, { guardar: true }); }, pararFala: pararFala, reconhecer: reconhecer, temReconhecimento: temReconhecimento, reportarErro: function (o) { reportarErro(o); },
     avisoToast: avisoToast, abrirModal: abrirModal, renderInicio: function () { renderInicio(); },
     novoCartao: function (f, v, t) { novoCartao(f, v, t); guardar('cartoes', cartoes); }, registrarEstudo: registrarEstudo,
     comProf: aProf, questoesBanco: function () { return C.questoes; }
@@ -1145,6 +1164,7 @@
     var aFeita = atividade && atividade.data === h && atividade.feita;
     $('atvStatus').textContent = aFeita ? 'Feita hoje ✓' : '3 questões, 1 cartão e 1 curiosidade';
     $('btnAtividade').textContent = aFeita ? 'Refazer' : 'Começar';
+    $('itemAtividade').classList.toggle('feito', !!aFeita);
     var ms = metasSemana();
     barra('metaConv', ms.conversas, Number(cfg.metaConversas) || 3);
     barra('metaAtiv', ms.atividades, Number(cfg.metaAtividades) || 5);
@@ -1292,6 +1312,7 @@
     $('btnLigar').textContent = 'Desligar'; $('btnLigar').classList.add('parar');
     if (tentativa === 1) { transcricaoLigacao = []; missaoFeitaNaLigacao = false; sessao.exprUsadas = {}; $('chatLig').innerHTML = ''; $('btnFeedbackLig').hidden = true; ultimaAnaliseLig = null; }
     var ws = new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' + encodeURIComponent(cfg.geminiKey));
+    if (tentativa === 1) { contarUso('ligacao'); inicioLigUso = Date.now(); }
     lig = { ws: ws, tentativa: tentativa, pronto: false, fontes: [], proximo: 0, falaAluno: null, falaProf: null, encerrando: false, silencioDesde: 0, falouNoTurno: false };
     ws.onopen = function () { ws.send(JSON.stringify(mensagemSetup(tentativa))); };
     ws.onmessage = function (ev) {
@@ -1449,7 +1470,8 @@
     aplicarVivaVoz();
     if (!silencioso) {
       $('btnLigar').textContent = '📞 Ligar'; $('btnLigar').classList.remove('parar');
-      estadoLig('Desligado');
+      estadoLig('Pronta para ligar');
+      if (inicioLigUso) { contarUso('minutos', (Date.now() - inicioLigUso) / 60000); inicioLigUso = 0; }
       posLigacao();
     }
   }
@@ -1468,7 +1490,9 @@
     renderInicio();
     if (falasAluna >= 2 && cfg.geminiKey) ultimaAnaliseLig = analisarConversa(transcricaoLigacao.slice());
   }
+  var inicioLigUso = 0;
   function desligar() {
+    if (inicioLigUso) { contarUso('minutos', (Date.now() - inicioLigUso) / 60000); inicioLigUso = 0; }
     if (!lig) return;
     lig.encerrando = true;
     try { lig.ws.close(); } catch (e) {}
@@ -1492,6 +1516,14 @@
     if (!isNativo || !LN) return Promise.resolve(false);
     return LN.requestPermissions().then(function (r) { return r.display === 'granted'; }).catch(function () { return false; });
   }
+  // o lembrete diz o que fazer: revisão pendente, a próxima aula ou a atividade
+  function textoLembrete(fimDoDia) {
+    var devidos = cartoes.filter(function (c) { return c.devido <= hoje(); }).length;
+    var prox = AU.proxima();
+    if (devidos >= 3) return devidos + ' cartões esperando revisão. Leva 2 minutos e conta o dia' + (fimDoDia ? ' 🔥' : '.');
+    if (prox) return (prox.indexOf('Prova:') === 0 ? 'Sua ' + prox.charAt(0).toLowerCase() + prox.slice(1) : 'Sua aula "' + prox + '"') + ' te espera. Bora?';
+    return 'Bora praticar 5 minutinhos com ' + aProf() + '?';
+  }
   function agendarLembretes() {
     if (!isNativo || !LN) return Promise.resolve();
     return LN.checkPermissions().then(function (p) {
@@ -1503,7 +1535,7 @@
           var hm = (cfg.lembreteHora || '19:00').split(':');
           var lista = [{
             id: 100, channelId: 'lembretes', title: 'Hora do inglês!',
-            body: 'Bora praticar 5 minutinhos com ' + aProf() + '?',
+            body: textoLembrete(),
             schedule: { on: { hour: +hm[0], minute: +hm[1] }, allowWhileIdle: true }
           }];
           var agora = new Date();
@@ -1513,7 +1545,7 @@
             var quando = deStr(dia); quando.setHours(20, 0, 0, 0);
             if (quando <= agora) continue;
             lista.push({ id: 200 + k, channelId: 'lembretes', title: 'Seu dia ainda não contou',
-              body: 'Uma atividade de 5 minutos mantém sua sequência 🔥', schedule: { at: quando, allowWhileIdle: true } });
+              body: k === 0 ? textoLembrete(true) : 'Uma atividade de 5 minutos mantém sua sequência 🔥', schedule: { at: quando, allowWhileIdle: true } });
           }
           return LN.schedule({ notifications: lista });
         });
@@ -1649,8 +1681,14 @@
     $('onboarding').hidden = true;
     pedirPermissaoLembretes().then(agendarLembretes);
     renderInicio(); renderChat();
-    if (!cfg.geminiKey) { mostrarTela('ajustes'); abrirGrupoAjustes('tecnico'); avisoToast('Falta só a chave do Google para conversar.'); }
-    else mostrarTela('inicio');
+    mostrarTela('inicio');
+    if (!cfg.geminiKey) {
+      abrirModal('Falta um passo para ' + aProf() + ' falar com você',
+        'Para conversar e corrigir você, o Lero usa a inteligência artificial do Google, que é gratuita mas pede uma "chave" (um código). Quem instalou o app para você pode colar essa chave. As aulas escritas, as leituras e a revisão já funcionam sem ela.', [
+          { texto: 'Depois' },
+          { texto: 'Colar a chave agora', classe: 'grande', acao: function () { mostrarTela('ajustes'); abrirGrupoAjustes('tecnico'); } }
+        ]);
+    }
   };
 
   /* =========================================================
@@ -1695,6 +1733,8 @@
     btn.hidden = !(t === 'chat' || t === 'ligacao');
     btn.textContent = t === 'chat' ? 'Encerrar' : 'Feedback';
     $('btnSom').hidden = t !== 'chat'; renderBotaoSom();
+    // no chat e na ligação o topo fica só com o essencial; o tema troca nas outras abas
+    $('btnTema').hidden = t === 'chat' || t === 'ligacao';
     if (t === 'inicio') { renderInicio(); prepararAtividade(); }
     if (t === 'ajustes') { renderMemoria(); abrirGrupoAjustes(null); }
     if (t === 'aulas') AU.render();
@@ -1866,7 +1906,7 @@
     $('formAjustes').scrollTop = 0;
   }
   Array.prototype.forEach.call(document.querySelectorAll('.ajuste-item'), function (b) {
-    b.onclick = function () { renderMemoria(); renderEspacoVoz(); if (b.getAttribute('data-grupo') === 'professor') carregarVozes(); abrirGrupoAjustes(b.getAttribute('data-grupo')); };
+    b.onclick = function () { renderMemoria(); renderEspacoVoz(); renderUsoIA(); renderErrosConteudo(); if (b.getAttribute('data-grupo') === 'professor') carregarVozes(); abrirGrupoAjustes(b.getAttribute('data-grupo')); };
   });
   Array.prototype.forEach.call(document.querySelectorAll('.ajustes-grupo'), function (d) {
     var v = el('button', 'voltar-ajustes', '‹ Ajustes'); v.type = 'button';
@@ -1876,6 +1916,49 @@
   $('btnOuvirVoz').onclick = function () {
     pararFala();
     falar('Hi' + (cfg.aluno ? ' ' + cfg.aluno.split(' ')[0] : '') + '! I am ' + (cfg.professor || 'your teacher') + '. Let us practice English together!');
+  };
+  // erros que a aluna encontrou nas aulas escritas, para quem cuida do app corrigir
+  var errosConteudo = [];
+  function reportarErro(onde) {
+    abrirModal('Achei um erro', 'Conte o que parece errado (pode ser bem curto). Fica salvo aqui no celular.', [
+      { texto: 'Cancelar' },
+      { texto: 'Salvar', classe: 'grande', acao: function () {
+        var t = ($('erroTexto').value || '').trim();
+        errosConteudo.push({ onde: onde, texto: t || '(sem descrição)', data: hoje(), versao: VERSAO });
+        guardar('errosConteudo', errosConteudo); renderErrosConteudo();
+        avisoToast('Anotado. Obrigado! ✓');
+      } }
+    ]);
+    var ta = el('textarea', 'campo-modal'); ta.id = 'erroTexto'; ta.rows = 3; ta.placeholder = 'ex.: a tradução está estranha, o áudio fala outra coisa…';
+    $('modalTexto').appendChild(el('p', 'nota', onde));
+    $('modalTexto').appendChild(ta);
+    setTimeout(function () { ta.focus(); }, 100);
+  }
+  function textoErros() {
+    return 'Erros encontrados nas aulas do Lero (' + errosConteudo.length + '):\n\n' + errosConteudo.map(function (e, i) {
+      return (i + 1) + '. [' + e.data + ', v' + e.versao + '] ' + e.onde + '\n   ' + e.texto;
+    }).join('\n\n');
+  }
+  function renderErrosConteudo() {
+    var area = $('errosConteudo'); if (!area) return;
+    area.innerHTML = '';
+    $('errosConteudoTxt').hidden = errosConteudo.length > 0;
+    $('btnEnviarErros').hidden = !errosConteudo.length;
+    if (!errosConteudo.length) return;
+    var ul = el('ul', 'mem-lista');
+    errosConteudo.forEach(function (e, k) {
+      var li = el('li', null); li.appendChild(el('span', null, e.onde + ' — ' + e.texto));
+      var x = el('button', 'mem-apagar', '✕'); x.type = 'button'; x.setAttribute('aria-label', 'Apagar');
+      x.onclick = function () { errosConteudo.splice(k, 1); guardar('errosConteudo', errosConteudo); renderErrosConteudo(); };
+      li.appendChild(x); ul.appendChild(li);
+    });
+    area.appendChild(ul);
+  }
+  $('btnEnviarErros').onclick = function () {
+    var txt = textoErros();
+    var Sh = window.capacitorShare && window.capacitorShare.Share;
+    if (isNativo && Sh) Sh.share({ title: 'Erros nas aulas do Lero', text: txt }).catch(function () {});
+    else if (navigator.clipboard) navigator.clipboard.writeText(txt).then(function () { avisoToast('Lista copiada. Cole no WhatsApp ou no e-mail.'); });
   };
   // amostra da voz da ligação: uma conversa curtinha com a IA, só para ouvir a voz escolhida
   var amostraLig = null;
@@ -1961,7 +2044,7 @@
      Início do app
      ========================================================= */
   $('versao').textContent = 'v' + VERSAO;
-  Promise.all(['cfg', 'historico', 'perfil', 'diario', 'cartoes', 'missoes', 'atividade'].map(ler).concat([AU.carregar(), EX.carregar(), checarReconhecimento(), carregarVozes(), ler('vozIndice').then(function (v) { vozIndice = v || {}; })])).then(function (r) {
+  Promise.all(['cfg', 'historico', 'perfil', 'diario', 'cartoes', 'missoes', 'atividade'].map(ler).concat([AU.carregar(), EX.carregar(), ler('usoIA').then(function (v) { usoIA = v || {}; }), ler('errosConteudo').then(function (v) { errosConteudo = v || []; }), checarReconhecimento(), carregarVozes(), ler('vozIndice').then(function (v) { vozIndice = v || {}; })])).then(function (r) {
     if (r[0]) {
       cfg = Object.assign({}, PADRAO, r[0]);
       if (!r[0].profDefinido && cfg.professor === 'Emma') cfg.professor = '';
