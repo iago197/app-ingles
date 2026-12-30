@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSAO = '0.11';
+  var VERSAO = '0.11.1';
   var $ = function (id) { return document.getElementById(id); };
   var C = window.CONTEUDO;
 
@@ -1176,8 +1176,6 @@
     // avisos
     $('avisoNivel').hidden = !perfil.nivelSugerido;
     if (perfil.nivelSugerido) $('avisoNivelTxt').textContent = maiuscula(aProf()) + ' acha que você já está no nível ' + perfil.nivelSugerido + '. Quer subir?';
-    var semBackup = cfg.ultimoBackup ? diasEntre(cfg.ultimoBackup, h) > 7 : (cfg.inicio && diasEntre(cfg.inicio, h) > 7);
-    $('avisoBackup').hidden = !semBackup;
     $('avisoChave').hidden = !!cfg.geminiKey;
     // missões
     C.unidades.forEach(function (u) {
@@ -1208,7 +1206,6 @@
     avisoToast('Nível atualizado para ' + cfg.nivel + '.');
   };
   $('btnNivelNao').onclick = function () { perfil.nivelSugerido = ''; perfil.conversasDesdeNivel = 0; guardar('perfil', perfil); renderInicio(); };
-  $('btnBackupAviso').onclick = exportarBackup;
   $('btnChaveAviso').onclick = function () { mostrarTela('ajustes'); abrirGrupoAjustes('tecnico'); };
 
   /* =========================================================
